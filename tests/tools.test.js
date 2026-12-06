@@ -1549,7 +1549,7 @@ const NL = String.fromCharCode(10);
     const H = (h, mi = 0, s = 0) => h * 3600 + mi * 60 + s;
     assert.deepEqual(m.todayProgress(H(14), H(9), H(18)), { state: 'during', remaining: H(4), elapsedAfter: 0, fraction: 5 / 9 }); assert.deepEqual(m.todayProgress(H(8), H(9), H(18)), { state: 'before', remaining: H(10), elapsedAfter: 0, fraction: 0 });
     assert.deepEqual(m.todayProgress(H(18), H(9), H(18)), { state: 'after', remaining: 0, elapsedAfter: 0, fraction: 1 }); assert.deepEqual(m.todayProgress(H(18, 30), H(9), H(18)), { state: 'after', remaining: 0, elapsedAfter: 1800, fraction: 1 });
-    assert.equal(m.todayProgress(H(9), H(9), H(18)).state, 'during'); assert.equal(m.todayProgress(0, NaN, NaN).state, 'invalid'); assert.equal(m.todayProgress(0, H(10), H(10)).state, 'invalid'); assert.equal(m.todayProgress(0, H(11), H(10)).state, 'invalid');
+    assert.equal(m.todayProgress(H(9), H(9), H(18)).state, 'during'); assert.equal(m.todayProgress(0, NaN, NaN).state, 'invalid'); assert.equal(m.todayProgress(0, H(10), H(10)).state, 'invalid'); assert.equal(m.todayProgress(H(12), H(11), H(10)).state, 'during'); // 跨午夜：11:00 起、隔天 10:00 止
     assert.equal(m.hms(0), '00:00:00'); assert.equal(m.hms(3661), '01:01:01'); assert.equal(m.hms(H(9, 59, 59)), '09:59:59'); assert.equal(m.toSec('18:00'), H(18)); assert.equal(m.toSec('9:05'), H(9, 5));
     for (const bad of ['', '24:00', '12:60', 'ab', null, undefined, '1800']) assert.ok(Number.isNaN(m.toSec(bad)), String(bad));
     ok('countdown: today progress');

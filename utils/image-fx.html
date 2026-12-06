@@ -49,7 +49,8 @@
 
         <div class="card" id="fxOut">
             <canvas id="cv" width="1" height="1"></canvas>
-            <div class="row" style="margin-top:10px"><button id="orig" class="sm" aria-pressed="false">看原圖</button><button id="reset" class="sm">重設</button><button id="rand" class="sm" hidden>隨機漸層</button><button id="save" class="primary">下載 PNG</button></div>
+            <div class="row" style="margin-top:10px"><button id="orig" class="sm" aria-pressed="false">看原圖</button><button id="reset" class="sm">重設</button><button id="rand" class="sm" hidden>隨機漸層</button><button id="save" class="primary">下載</button></div>
+            <div class="row"><label>格式 <select id="fmt" aria-label="匯出格式"><option value="jpeg">JPEG（照片，檔案小）</option><option value="png">PNG（無損）</option></select></label><label id="qL">品質 <input type="range" id="q" min="50" max="100" value="90" aria-label="JPEG 品質"><output id="qO">90</output></label></div>
         </div>
 
         <div class="card" id="ascOut" hidden>
@@ -80,7 +81,7 @@
         <h3>怎麼用</h3>
         <ol>
         <li>上方選分頁；除了「對比」與「漸層」，都先選一張圖片</li>
-        <li>拉滑桿即時預覽，「看原圖」可切換對照，「重設」回預設值，「下載 PNG」匯出</li>
+        <li>拉滑桿即時預覽，「看原圖」可切換對照，「重設」回預設值，「下載」匯出（格式可選 JPEG / PNG，照片預設 JPEG，檔名為「原檔名-分頁」）；也可以直接把圖片拖進頁面或 Ctrl+V 貼上</li>
         <li>底片風：選預設後仍可微調顆粒、暈邊、強度</li>
         <li>ASCII：調寬度（字元數）與字元集，可複製文字或存成圖片；「反相」適合深色背景</li>
         <li>對比：選圖 A、圖 B，拖曳畫面或滑桿比較；圖 B 會裁成與圖 A 同比例；可下載並排圖</li>
@@ -305,7 +306,7 @@
         };
         const V = Object.fromEntries(Object.entries(TABS).map(([k, t]) => [k, Object.fromEntries(t.ctl.map(c => [c[1], c[0] === 's' ? c[5] : c[0] === 'o' ? c[4] : c[0] === 'n' ? c[5] : c[3]]))]));
         const DEF = JSON.parse(JSON.stringify(V));
-        let tab = 'adjust', img = null, exifStr = '', origOn = false, seed = 1, raf = 0;
+        let srcBase = 'image-fx', tab = 'adjust', img = null, exifStr = '', origOn = false, seed = 1, raf = 0;
         const imgA = { c: null }, imgB = { c: null };
 
         const msg = (t) => { $('#msg').textContent = t || ''; };
@@ -439,6 +440,7 @@
 
         function setTab(t) {
             tab = t; origOn = false; $('#orig').setAttribute('aria-pressed', 'false');
+            $('#fmt').value = t === 'grad' ? 'png' : 'jpeg'; fmtSync(); // 照片預設 JPEG，漸層預設 PNG
             for (const b of $('#tabs').children) b.setAttribute('aria-pressed', String(b.dataset.t === t));
             buildCtl(); render();
         }
@@ -447,7 +449,7 @@
         $('#file').onchange = async (e) => {
             const f = e.target.files[0]; e.target.value = ''; if (!f) return;
             try {
-                const r = await readImg(f, WORK); img = r.c;
+                const r = await readImg(f, WORK); img = r.c; srcBase = f.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'image';
                 exifStr = ''; try { exifStr = exifDate(new Uint8Array(await f.slice(0, 262144).arrayBuffer())); } catch (_) { }
                 const dt = parseDate(exifStr); if (dt) V.mark.date = `${dt.y}-${String(dt.m).padStart(2, '0')}-${String(dt.d).padStart(2, '0')}`;
                 $('#info').textContent = `${f.name.slice(0, 40)}（${r.nw}×${r.nh}，處理尺寸 ${img.width}×${img.height}）` + (dt ? `；EXIF 日期 ${exifStr}` : '；沒有 EXIF 日期');
@@ -469,14 +471,30 @@
         $('#reset').onclick = () => { Object.assign(V[tab], JSON.parse(JSON.stringify(DEF[tab]))); buildCtl(); render(); };
         $('#rand').onclick = () => { seed = Math.floor(Math.random() * 1e9); Object.assign(V.grad, randomGradient(seed), { use3: true }); buildCtl(); render(); };
 
-        function saveCanvas(c, name) {
+        function saveCanvas(c, name, jpeg) {
             if (!c) return;
-            c.toBlob((b) => b ? Util.download(b, name) : msg('匯出失敗（畫面太大？）'), 'image/png');
+            if (jpeg) { // JPEG 沒有透明：先墊白底
+                const w = el('canvas', { width: c.width, height: c.height }), x = w.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(c, 0, 0); c = w;
+            }
+            c.toBlob((b) => b ? Util.download(b, name) : msg('匯出失敗（畫面太大？）'), jpeg ? 'image/jpeg' : 'image/png', +$('#q').value / 100);
         }
+        const fmtSync = () => { $('#qL').hidden = $('#fmt').value !== 'jpeg'; $('#qO').textContent = $('#q').value; };
+        $('#fmt').onchange = $('#q').oninput = fmtSync;
         $('#save').onclick = () => {
-            if (tab === 'grad') { const d = gradDims(); if (d) saveCanvas(drawGrad(d.w, d.h, V.grad, 1), `gradient-${d.w}x${d.h}.png`); return; }
-            saveCanvas(makeCanvas(WORK, false), `image-fx-${tab}.png`);
+            const jpeg = $('#fmt').value === 'jpeg', ext = jpeg ? 'jpg' : 'png';
+            if (tab === 'grad') { const d = gradDims(); if (d) saveCanvas(drawGrad(d.w, d.h, V.grad, 1), `gradient-${d.w}x${d.h}.${ext}`, jpeg); return; }
+            saveCanvas(makeCanvas(WORK, false), `${srcBase}-${tab}.${ext}`, jpeg);
         };
+        // 整頁拖放 / 貼上圖片：拖進來不會被瀏覽器直接開啟；對比分頁依序放進 A、B
+        const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+        function feed(files) {
+            const fs = [...files].filter(f => f.type.startsWith('image/')); if (!fs.length) return;
+            if (tab === 'compare') fs.slice(0, 2).forEach((f, i) => cmpLoad({ target: { files: [f] } }, fs.length > 1 ? (i ? imgB : imgA) : imgA.c && !imgB.c ? imgB : imgA));
+            else { if (!TABS[tab].img) setTab('adjust'); $('#file').onchange({ target: { files: [fs[0]], value: '' } }); }
+        }
+        addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+        addEventListener('drop', (e) => { if (hasFiles(e)) { e.preventDefault(); feed(e.dataTransfer.files); } });
+        addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()); if (fs.length) { e.preventDefault(); feed(fs); } });
         $('#cmpSave').onclick = () => {
             const A = imgA.c; if (!A || !imgB.c) return;
             const c = el('canvas', { width: A.width * 2, height: A.height }), cx = c.getContext('2d'), r = coverRect(imgB.c.width, imgB.c.height, A.width, A.height);

@@ -1,7 +1,7 @@
-const { load, ok } = require('./_load');
+const { load, ok, near } = require('./_load');
 const assert = require('assert');
-const m = load('utils/banner-board.html', 'normOpts, DEFAULTS, fitFont, fmtClock, fmtDate, fmtCountdown, cdEnd, marqueeSpec, charUnit, PRESETS');
-const { normOpts, DEFAULTS, fitFont, fmtClock, fmtDate, fmtCountdown, cdEnd, marqueeSpec, charUnit, PRESETS } = m;
+const m = load('utils/banner-board.html', 'normOpts, DEFAULTS, fitFont, fmtClock, fmtDate, fmtCountdown, cdEnd, marqueeSpec, marqueeFont, charUnit, PRESETS');
+const { normOpts, DEFAULTS, fitFont, fmtClock, fmtDate, fmtCountdown, cdEnd, marqueeSpec, marqueeFont, charUnit, PRESETS } = m;
 
 // 倒數格式
 assert.equal(fmtCountdown(0), '00:00:00'); assert.equal(fmtCountdown(-5), '00:00:00'); assert.equal(fmtCountdown(NaN), '00:00:00');
@@ -60,3 +60,11 @@ assert.equal(normOpts({ speed: 5 }).cps, 0.9); assert.equal(normOpts({ speed: 10
 assert.ok(!('speed' in normOpts({ speed: 5 })), '舊欄位 speed 不再輸出');
 for (const p of PRESETS.slice(1)) { assert.ok(/^#[0-9a-f]{6}$/.test(p[1]) && /^#[0-9a-f]{6}$/.test(p[2]) && p[1] !== p[2]); }
 ok('banner: normOpts / presets');
+
+{ // 跑馬燈字級以 16:9 框高為基準：直立手機全螢幕跟電腦「每秒走過幾個畫面寬」一致（舊版以高度為準，直立手機快 4 倍）
+    const screensPerSec = (W, H) => marqueeFont(W, H, 50) * 1 / W;      // cps=1 時，每秒走過的畫面寬度比例
+    near(screensPerSec(390, 844), screensPerSec(1920, 1080), 1e-9);     // 直立手機與電腦全螢幕同速
+    near(screensPerSec(384, 216), screensPerSec(1920, 1080), 1e-9);     // 一般 16:9 框同速
+    assert.equal(marqueeFont(1920, 1080, 50), 540); assert.equal(marqueeFont(390, 844, 50), 390 * 9 / 16 / 2); assert.equal(marqueeFont(844, 390, 50), 195);
+    ok('banner: marqueeFont keeps speed consistent across portrait / landscape');
+}

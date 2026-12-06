@@ -98,7 +98,7 @@
     <div class="wrap">
         <a class="back" href="../index.html">‹ 工具箱</a>
         <h1>Cron 表達式解析</h1>
-        <p class="sub">格式：分 時 日 月 週。支援 * , - / ?、月份與星期的英文縮寫、@daily 等縮寫。執行時間以你的本機時區計算。</p>
+        <p class="sub">格式：分 時 日 月 週。支援 * , - / ?、月份與星期的英文縮寫、@daily 等縮寫。執行時間預設以你的本機時區計算，可改選其他時區。</p>
 
         <div class="card">
             <div class="row"><input id="expr" spellcheck="false" aria-label="cron 表達式" value="*/15 9-17 * * 1-5"></div>
@@ -110,6 +110,7 @@
 
         <div class="card">
             <h2>接下來 10 次執行</h2>
+            <div class="row" style="margin-bottom:8px"><label for="tz" class="muted">cron 的時區</label><select id="tz"><option value="local">本機</option><option value="UTC">UTC</option><option value="Asia/Taipei">Asia/Taipei</option><option value="custom">自填…</option></select><input id="tzCustom" hidden placeholder="例：Asia/Tokyo" aria-label="自填時區" spellcheck="false" autocomplete="off"></div>
             <div id="runs"></div>
         </div>
         <details class="card" id="secSched">
@@ -146,8 +147,9 @@
         <h3>小提醒</h3>
         <ul>
         <li>支援 * , - / ?、月份與星期的英文縮寫（JAN、MON），以及 @daily、@hourly 等縮寫</li>
+        <li>日與週都有填時：任一欄以 * 開頭（含 */2）就兩者都要符合，兩欄都是明確值才是「符合任一個」（與標準 cron 相同）。</li>
         <li>日與週同時有限制時，符合其中一個就會執行（標準 cron 行為）</li>
-        <li>執行時間以你的本機時區計算；不同伺服器時區可能不同</li>
+        <li>預設以你的本機時區計算；伺服器 / GitHub Actions 通常是 UTC，可在「cron 的時區」改選 UTC、Asia/Taipei 或自填（IANA 名稱，例：Asia/Tokyo），每次執行會同時列出該時區的牆上時間與你的本機時間（例：<b>0 9 * * *</b> 選 UTC → 09:00 UTC ＝ 本機 17:00）。夏令跳過的不存在時刻不會執行。時區選擇不會儲存。</li>
         <li>不支援 6 欄（含秒）的格式</li>
             <li>只記住上次輸入的表達式，固定只有一筆，不會累積；沒有單獨的清除按鈕，清除網站資料即可重置，也可用右上角 💾 備份。</li>
         </ul>
@@ -199,7 +201,7 @@
             if (MACROS[e.toLowerCase()]) e = MACROS[e.toLowerCase()];
             const parts = e.split(' ');
             if (parts.length !== 5) throw new Error(`需要 5 個欄位（分 時 日 月 週），目前是 ${e ? parts.length : 0} 個`);
-            const fields = FIELDS.map((f, i) => ({ ...f, text: parts[i], values: parseField(parts[i], f), star: /^[*?]$/.test(parts[i]) }));
+            const fields = FIELDS.map((f, i) => ({ ...f, text: parts[i], values: parseField(parts[i], f), star: /^[*?]$/.test(parts[i]), lead: /^[*?]/.test(parts[i]) }));
             return { fields, expr: e };
         }
 
@@ -211,13 +213,49 @@
                 const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
                 if (!month.values.includes(d.getMonth() + 1)) continue;
                 const domOk = dom.values.includes(d.getDate()), dowOk = dow.values.includes(d.getDay());
-                if (!(dom.star || dow.star ? domOk && dowOk : domOk || dowOk)) continue;
+                if (!(dom.lead || dow.lead ? domOk && dowOk : domOk || dowOk)) continue;
                 for (const h of hour.values) for (const m of min.values) {
                     const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m);
                     if (t > from && t.getHours() === h && runs.length < n) runs.push(t);
                 }
             }
             return runs;
+        }
+
+        // ---- 指定時區（牆上時間）----
+        const tzValid = (tz) => { try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return typeof tz === 'string' && tz.length > 0; } catch { return false; } };
+        // 該時刻該時區與 UTC 的差（毫秒）
+        function zoneOffMs(ms, tz) {
+            const o = {}, sec = Math.floor(ms / 1000) * 1000;
+            for (const p of new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(sec))) o[p.type] = +p.value;
+            return Date.UTC(o.year, o.month - 1, o.day, o.hour, o.minute, o.second) - sec;
+        }
+        // 時區牆上時間 → 時間戳（毫秒）；夏令跳過的不存在時刻回傳 NaN
+        function wallToMs(y, mo, d, h, mi, tz) {
+            const asUtc = Date.UTC(y, mo - 1, d, h, mi), o1 = zoneOffMs(asUtc, tz);
+            let ms = asUtc - o1; const o2 = zoneOffMs(ms, tz);
+            if (o2 !== o1) { ms = asUtc - o2; if (zoneOffMs(ms, tz) !== o2) return NaN; }
+            return ms;
+        }
+        // 在時區 tz 的牆上時間下，接下來 n 次執行（回傳 Date）；規則與 nextRuns 相同
+        function nextRunsTz(cron, from, n, tz) {
+            const [min, hour, dom, month, dow] = cron.fields, runs = [], f = +from, w = new Date(f + zoneOffMs(f, tz));   // w 的 UTC 欄位 = tz 牆上時間
+            for (let i = 0; i < 366 * 8 && runs.length < n; i++) {
+                const d = new Date(Date.UTC(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate() + i));
+                if (!month.values.includes(d.getUTCMonth() + 1)) continue;
+                const domOk = dom.values.includes(d.getUTCDate()), dowOk = dow.values.includes(d.getUTCDay());
+                if (!(dom.lead || dow.lead ? domOk && dowOk : domOk || dowOk)) continue;
+                for (const h of hour.values) for (const m of min.values) {
+                    const ms = wallToMs(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), h, m, tz);
+                    if (ms > f) runs.push(ms);
+                }
+            }
+            return runs.sort((a, b) => a - b).slice(0, n).map(ms => new Date(ms));
+        }
+        // 某時刻在時區 tz 的牆上時間文字：2026-01-01（週四）09:00
+        function fmtWall(date, tz) {
+            const w = new Date(+date + zoneOffMs(+date, tz)), p2 = (v) => String(v).padStart(2, '0');
+            return `${w.getUTCFullYear()}-${p2(w.getUTCMonth() + 1)}-${p2(w.getUTCDate())}（週${WEEK_ZH[w.getUTCDay()]}）${p2(w.getUTCHours())}:${p2(w.getUTCMinutes())}`;
         }
 
         const pad2 = (n) => String(n).padStart(2, '0');
@@ -361,14 +399,17 @@
                 $('#err').textContent = '';
                 $('#sum').textContent = summarize(c) || '（請看下方逐欄說明）';
                 $('#fields').replaceChildren(...c.fields.map(f => statRow(`${f.name}　${f.text}`, describeField(f))));
-                const runs = nextRuns(c, new Date(), 10), w = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}（週${WEEK_ZH[d.getDay()]}）${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-                $('#runs').replaceChildren(...(runs.length ? runs.map((d, i) => statRow(`第 ${i + 1} 次`, w(d))) : [Object.assign(document.createElement('p'), { className: 'muted', textContent: '未來 8 年內沒有符合的時間（例如 2 月 30 日）' })]));
+                const tzSel = $('#tz').value, tz = tzSel === 'custom' ? $('#tzCustom').value.trim() : tzSel === 'local' ? '' : tzSel;
+                $('#tzCustom').hidden = tzSel !== 'custom';
+                if (tz && !tzValid(tz)) { $('#err').textContent = `找不到時區「${tz}」（例：Asia/Tokyo、America/New_York）`; $('#sum').textContent = summarize(c); $('#fields').replaceChildren(...c.fields.map(f => statRow(`${f.name}　${f.text}`, describeField(f)))); $('#runs').replaceChildren(); return; }
+                const runs = tz ? nextRunsTz(c, new Date(), 10, tz) : nextRuns(c, new Date(), 10), w = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}（週${WEEK_ZH[d.getDay()]}）${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+                $('#runs').replaceChildren(...(runs.length ? runs.map((d, i) => statRow(`第 ${i + 1} 次`, tz ? `${fmtWall(d, tz)}　＝　本機 ${w(d)}` : w(d))) : [Object.assign(document.createElement('p'), { className: 'muted', textContent: '未來 8 年內沒有符合的時間（例如 2 月 30 日）' })]));
                 store.set('cron_expr', text);
             } catch (e) {
                 $('#err').textContent = e.message; $('#sum').textContent = ''; $('#fields').replaceChildren(); $('#runs').replaceChildren();
             }
         }
-        $('#expr').oninput = render;
+        $('#expr').oninput = $('#tz').onchange = $('#tzCustom').oninput = render;
         render();
 
         // 排程語法轉換（不存資料）

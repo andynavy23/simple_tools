@@ -10,7 +10,7 @@
     <meta property="og:description" content="輸入算式即時計算，有歷史紀錄與常用函數。" />
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/utils/calculator.html" />
-    <meta name="st-keys" content="calc_history,calc_angle">
+    <meta name="st-keys" content="calc_history,calc_angle,calc_mem">
     <title>計算機</title>
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
@@ -101,6 +101,7 @@
             <input id="expr" type="text" inputmode="text" autocomplete="off" spellcheck="false" placeholder="例如：2(3+4)^2 / 7" aria-label="算式">
             <div id="result" aria-live="polite"></div>
             <div class="pad" id="pad"></div>
+            <div class="bar"><span><button class="sm" data-mem="MC">MC</button> <button class="sm" data-mem="MR">MR</button> <button class="sm" data-mem="M-">M−</button> <button class="sm" data-mem="M+">M+</button></span><span class="muted" id="memv"></span></div>
             <div class="bar"><button class="sm" id="angle" aria-pressed="true">角度：度</button><span class="muted">sin / cos / tan 的單位</span></div>
         </div>
 
@@ -132,6 +133,11 @@
         <h3>小提醒</h3>
         <ul>
         <li>支援 sqrt、abs、ln、log、sin、cos、tan、asin、acos、atan、floor、ceil、round、常數 pi 與 e</li>
+        <li>tan 在 90°、270° 這類沒有定義的角度會顯示錯誤，不給一個巨大的數字。</li>
+        <li>百分比：<b>100+10%</b> = 110、<b>200-10%</b> = 180（加減時 % 是「對前面的數加減幾成」）；單獨的 <b>50%</b> 是 0.5，<b>50%*200</b> = 100。</li>
+        <li><b>mod</b> 取餘數：<b>10 mod 3</b> = 1，<b>-7 mod 3</b> = 2（餘數與除數同號）；除數為 0 會顯示錯誤。</li>
+        <li>記憶鍵：M+ / M− 把目前算式的結果加進 / 從記憶值扣掉，MR 把記憶值貼進輸入框，MC 清為 0。記憶值只是一個數字，存在瀏覽器（calc_mem），重新整理會保留；壞資料會被當成 0。</li>
+        <li>全形數字與符號（１＋２、（1+2））會自動轉成半形。</li>
         <li>函數後面一定要接括號，例如 sqrt(16)</li>
         <li>手機按螢幕按鍵不會叫出系統鍵盤；要打英文函數時點輸入框即可</li>
         <li>最多保留最近 30 筆歷史（超過淘汰最舊的），只存在你的瀏覽器；按歷史區的「清除」可清空</li>
@@ -154,7 +160,7 @@
         const CONSTS = { pi: Math.PI, e: Math.E, π: Math.PI };
 
         function tokenize(src) {
-            const s = String(src).replace(/×/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').replace(/，/g, '').replace(/,/g, '');
+            const s = String(src).normalize('NFKC').replace(/×/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').replace(/，/g, '').replace(/,/g, '');
             const out = []; let i = 0;
             while (i < s.length) {
                 const c = s[i];
@@ -173,7 +179,7 @@
         const normalizeX = (s) => s.replace(/(\d|\))\s*[xX]\s*(?=[\d(.])/g, '$1*');
 
         function evaluate(src, { angle = 'deg', ans = 0 } = {}) {
-            const toks = tokenize(normalizeX(String(src))); let p = 0;
+            const toks = tokenize(normalizeX(String(src).normalize('NFKC'))); let p = 0;
             if (!toks.length) throw new Error('請輸入算式');
             const peek = () => toks[p], next = () => toks[p++];
             const toRad = (x) => (angle === 'deg' ? x * Math.PI / 180 : x), fromRad = (x) => (angle === 'deg' ? x * 180 / Math.PI : x);
@@ -181,7 +187,11 @@
 
             function expr() {
                 let v = term();
-                while (peek() && (peek().t === '+' || peek().t === '-')) { const op = next().t; const r = term(); v = op === '+' ? v + r : v - r; }
+                while (peek() && (peek().t === '+' || peek().t === '-')) {
+                    const op = next().t; let r = term();
+                    if (toks[p - 1].t === '%') r = v * r;                                          // A ± B% = A × (1 ± B/100)，同一般手機計算機
+                    v = op === '+' ? v + r : v - r;
+                }
                 return v;
             }
             function term() {
@@ -190,6 +200,7 @@
                     const t = peek();
                     if (!t) break;
                     if (t.t === '*' || t.t === '/') { next(); const r = unary(); if (t.t === '/' && r === 0) throw new Error('不能除以 0'); v = t.t === '*' ? v * r : v / r; }
+                    else if (t.t === 'id' && t.v === 'mod') { next(); const r = unary(); if (r === 0) throw new Error('不能除以 0'); v = ((v % r) + r) % r; }   // 餘數與除數同號（數學慣例）
                     else if (t.t === '(' || t.t === 'id') v *= unary();                            // 隱含乘法：2(3+4)、2pi
                     else break;
                 }
@@ -222,6 +233,7 @@
                     if (!f) throw new Error(`不認得的名稱：${t.v}`);
                     if (!peek() || peek().t !== '(') throw new Error(`${t.v} 後面要接括號，例如 ${t.v}(2)`);
                     next(); const a = expr(); if (!next() || toks[p - 1].t !== ')') throw new Error('括號沒有成對');
+                    if (t.v === 'tan' && Math.abs(Math.cos(toRad(a))) < 1e-12) throw new Error('tan 在這個角度沒有定義（90°、270°…）');
                     if (TRIG[t.v]) { const r = INVERSE.has(t.v) ? fromRad(f(a)) : f(toRad(a)); return Math.abs(r) < 1e-12 ? 0 : r; }
                     return f(a);
                 }
@@ -241,11 +253,15 @@
             const s = String(parseFloat(v.toPrecision(12)));
             return s.includes('e') ? Number(s).toLocaleString('en-US', { maximumFractionDigits: 12, useGrouping: false }) : s;
         }
+        // 記憶鍵：存單一數字；載入驗證 isFinite；M+ / M− 加減目前結果
+        const normMem = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+        const memStep = (mem, v, sign) => { const r = mem + sign * v; if (!Number.isFinite(r)) throw new Error('記憶值超出範圍'); return r; };
         // --- /pure ---
 
         const $ = (s) => document.querySelector(s);
         const coarse = matchMedia('(pointer:coarse)').matches;               // 手機按螢幕按鍵時不叫出系統鍵盤
         let hist = [].concat(store.get('calc_history', [])).filter(h => h && typeof h.e === 'string' && typeof h.r === 'string').slice(-30);
+        let mem = normMem(store.get('calc_mem', 0));
         let angle = store.get('calc_angle', 'deg') === 'rad' ? 'rad' : 'deg', ans = hist.length ? parseFloat(hist[hist.length - 1].r) || 0 : 0;
 
         function calc(commit) {
@@ -279,6 +295,19 @@
             return b;
         }));
 
+        function memKey(k) {
+            const box = $('#result'), src = $('#expr').value;
+            if (k === 'MC') mem = 0;
+            else if (k === 'MR') { $('#expr').value += mem < 0 ? `(${fmt(mem)})` : fmt(mem); calc(false); if (!coarse) $('#expr').focus(); return renderMem(); }
+            else {
+                try { mem = memStep(mem, evaluate(src, { angle, ans }), k === 'M+' ? 1 : -1); }
+                catch (e) { box.className = 'err'; box.textContent = src.trim() ? e.message : '先輸入算式再按 ' + k; return; }
+            }
+            store.set('calc_mem', mem); renderMem();
+        }
+        function renderMem() { $('#memv').textContent = mem ? 'M = ' + fmt(mem) : 'M 為 0'; }
+        document.querySelectorAll('[data-mem]').forEach(b => { b.onclick = () => memKey(b.dataset.mem); });
+        renderMem();
         $('#expr').oninput = () => calc(false);
         $('#expr').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { calc(true); } };
         $('#clearH').onclick = () => { hist = []; ans = 0; store.set('calc_history', hist); renderHist(); };

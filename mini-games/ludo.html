@@ -10,7 +10,7 @@
     <meta property="og:description" content="2–4 人飛行棋，擲骰由房主負責、每一步都驗證，可電腦補位。" />
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/mini-games/ludo.html" />
-    <meta name="st-keys" content="ludo_opts,ludo_stats">
+    <meta name="st-keys" content="ludo_opts,ludo_stats,st_nick">
     <title>飛行棋</title>
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
@@ -46,6 +46,8 @@
         <div class="eg">起飛點數 6：擲到 3 且飛機都在基地 → 沒有合法步，自動換人；擲到 6 → 飛機起飛，並且再擲一次。</div>
         <h3>小提醒</h3>
         <ul>
+        <li>連線暱稱會記在這台裝置（st_nick，只存一個、不會變多）；想清掉就把暱稱欄清空，再按「建立房間」或「加入」。</li>
+        <li>連線加入後重新整理頁面，會自動回到原房間；按「離開」、被拒絕或被房主移出時就不再自動加入。</li>
         <li>電腦只看公開的盤面；簡單＝隨機合法步，普通＝優先進終點 / 擊落 / 起飛並避開被擊落。</li>
         <li>規則設定存在本機（<code>ludo_opts</code>）。戰績（場數、勝場、擊落數與最近 20 場）存在 <code>ludo_stats</code>，最近 20 場滿了會淘汰最舊的；可按「清除戰績」刪除，無法復原。同機輪流不計戰績。</li>
         <li>資料損壞時會自動回到預設值；儲存失敗時會顯示提示。</li>
@@ -54,6 +56,7 @@
 
     <script src="../shared/js/util.js"></script>
     <script src="../shared/js/p2p-room.js"></script>
+    <script>P2PRoom.enhance({ resume: true });</script>
     <style>
         :root { --wrap-w: 560px; }
 
@@ -375,7 +378,7 @@
                     else if (d.t === 'ERR' && typeof d.msg === 'string') { flash = d.msg.slice(0, 30); render(); }
                 },
                 onRejected(reason) { netMsg(reason); enableNet(true); room = null; },
-                onClose() { if (V) { alert('房主已離開'); location.reload(); } },
+                onClose() { if (V) backToMenu('房主已離開，可重新加入或改玩單機'); },
                 onError: onNetError,
             });
         }
@@ -407,6 +410,7 @@
             } });
             built = V.colors.join();
         }
+        function backToMenu(msg) { if (room) { room.destroy(); room = null; } V = null; G = null; isHost = false; built = ''; $('#board').replaceChildren(); show('#lobby', false); show('#game', false); show('#menu', true); show('#statsCard', true); enableNet(true); netMsg(msg); }
         function render() {
             if (!V) return;
             if (V.phase === 'lobby') {
@@ -449,7 +453,8 @@
         $('#die').onclick = () => act({ t: 'ROLL' });
         $('#again').onclick = () => { if (solo) return startSolo(solo.hot); clearTimeout(T); phase = 'lobby'; G = null; room.keepSlots = false; room.prune(); built = ''; $('#board').replaceChildren(); push(); };
         $('#copyInvite').onclick = () => { const url = P2PRoom.inviteLink(hostId); Util.copyWithFeedback($('#copyInvite'), url, () => prompt('請手動複製邀請連結：', url)); };
-        $('#leave').onclick = $('#lobbyLeave').onclick = () => location.reload();
+        $('#lobbyLeave').onclick = () => location.reload();
+        $('#leave').onclick = () => { if (V && !['lobby', 'over'].includes(V.phase) && !confirm('離開會結束這一局，確定要離開？')) return; location.reload(); };
         document.querySelectorAll('#menu select, #menu input[type=checkbox]').forEach(e => { e.onchange = readOpts; });
         showOpts(); showStats();
         if (P2PRoom.roomFromUrl()) $('#joinId').value = P2PRoom.roomFromUrl();

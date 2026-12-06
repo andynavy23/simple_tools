@@ -911,7 +911,7 @@
                 let { int, frac } = p;
                 if (decimals !== null) [int, frac] = roundDigits(int, frac, decimals);
                 const zero = /^0*$/.test(int + frac), sign = zero && p.sign === '-' ? '' : p.sign;
-                const g = mode === 'add' ? int.replace(/\B(?=(\d{3})+(?!\d))/g, sep) : int;
+                const g = mode === 'add' ? (decimals !== null ? int.replace(/^0+(?=\d)/, '') : int).replace(/\B(?=(\d{3})+(?!\d))/g, sep) : int;
                 return sign + g + (frac ? (mode === 'add' ? dec : '.') + frac : '');
             });
             return { text: out.join('\n'), bad, truncated: all.length > 5000 };
@@ -1009,7 +1009,10 @@
         function socialMeasure(text, key) {
             const p = SOCIAL[key]; if (!p) throw new Error('未知平台');
             let used = 0, keep = '', cut = false;
-            for (const tok of String(text).match(/https?:\/\/\S+|[\s\S]/gu) || []) {
+            // X 以「字素」為單位（家庭 emoji、國旗、組合重音各算一個字）；其他平台以碼位
+            const seg = new Intl.Segmenter();
+            const toks = String(text).split(/(https?:\/\/\S+)/).flatMap((s, i) => i % 2 ? [s] : key === 'x' ? Array.from(seg.segment(s), g => g.segment) : Array.from(s));
+            for (const tok of toks) {
                 const isUrl = tok.length > 1 && /^https?:/.test(tok);
                 const w = key === 'x' ? (isUrl ? 23 : xWeight(tok)) : Array.from(tok).length;
                 if (!cut && used + w > p.max) cut = true;

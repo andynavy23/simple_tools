@@ -84,6 +84,7 @@
                 <div class="f"><label for="qty">數量</label><input type="number" id="qty" min="0" step="any" inputmode="decimal" value="1"></div>
                 <div class="f"><label for="unit">單位</label><select id="unit"><option value="lot">張（1000 股）</option><option value="share">股</option></select></div>
             </div>
+            <p class="note" id="tickMsg" hidden style="color:var(--bad)"></p>
             <details id="setd">
                 <summary>費率設定（手續費、稅率、進位）</summary>
                 <div class="row">
@@ -144,6 +145,7 @@
         <ol>
         <li>選模式（現股、零股、當沖、ETF），會帶入該模式常見的稅率、最低手續費與單位。</li>
         <li>填「買進價」「賣出價」「數量」並選單位（張或股）。</li>
+        <li>價格不在合法檔位時會出現紅字提示並給最近檔位（&lt;10 每檔 0.01、10–50 為 0.05、50–100 為 0.1、100–500 為 0.5、500–1000 為 1、≥1000 為 5；ETF 模式 &lt;50 為 0.01、≥50 為 0.05），只提示、不阻擋計算。</li>
         <li>展開「費率設定」可改手續費率、折扣、最低手續費、證交稅率、進位方式與補充保費；「還原預設」回到預設值。</li>
         <li>「損益試算」立即顯示結果；「股利試算」與「分批買進」各自獨立。</li>
         <li>最下方「進階試算」可展開：股利與殖利率（填息、除權息參考價、配股）、攤平成本與回本價、融資融券、當沖、ETF 配息扣繳與補充保費、ETF / 基金費用比較、估值（本益比、股價淨值比、股利折現）、加密貨幣損益（買賣手續費、滑價、平均成本、損益平衡價；純計算，非投資建議，稅務請自行確認）。</li>
@@ -197,6 +199,14 @@
         const sharesOf = (qty, unit) => (unit === 'lot' ? qty * 1000 : qty);
         const amountOf = (price, shares) => Math.round(price * shares + 1e-9); // 成交金額四捨五入為整數元
 
+        // 臺股價格檔位：<10 為 0.01、10–50 為 0.05、50–100 為 0.1、100–500 為 0.5、500–1000 為 1、≥1000 為 5（ETF / 受益憑證：<50 為 0.01、≥50 為 0.05）
+        // 回傳 { ok, tick, nearest }；價格不是正數回傳 null。只提示、不阻擋計算
+        function tickCheck(price, mode) {
+            if (!(price > 0) || !Number.isFinite(price)) return null;
+            const tick = mode === 'etf' ? (price < 50 ? 0.01 : 0.05) : price < 10 ? 0.01 : price < 50 ? 0.05 : price < 100 ? 0.1 : price < 500 ? 0.5 : price < 1000 ? 1 : 5;
+            const k = price / tick, ok = Math.abs(k - Math.round(k)) < 1e-6;
+            return { ok, tick, nearest: +(Math.round(k) * tick).toFixed(2) };
+        }
         // 單次買賣；回傳 null 代表輸入不合法
         function trade(buy, sell, qty, o) {
             const shares = sharesOf(qty, o.unit);
@@ -344,6 +354,8 @@
                     statRow('報酬率（對投入本金）', `${t.roi >= 0 ? '+' : ''}${fmt(t.roi, 2)}%`, t.roi >= 0 ? 'ok' : 'bad'),
                     statRow('損益平衡賣價（含費稅）', t.bePrice == null ? '—' : `${fmt(Math.ceil(t.bePrice * 100 - 1e-6) / 100, 2)} 元`));
             }
+            const tm = [['買進價', num('#buy')], ['賣出價', num('#sell')]].map(([n, v]) => [n, v, tickCheck(v, opts.mode)]).filter(([, , c]) => c && !c.ok).map(([n, v, c]) => `${n} ${v} 不是合法檔位（此價位每檔 ${c.tick}），最接近 ${c.nearest.toFixed(2)}`);
+            $('#tickMsg').textContent = tm.join('；'); $('#tickMsg').hidden = !tm.length;
             const d = dividend(num('#dps'), num('#dshares'), num('#buy'), opts);
             $('#divres').replaceChildren(...(d ? [statRow('現金股利', `${fmt(d.cash)} 元`), statRow(`補充保費（${opts.nhiRate}%，≥ ${fmt(opts.nhiMin)} 元才課）`, `${fmt(d.nhi)} 元`), statRow('實領', `${fmt(d.net)} 元`, 'ok'), statRow('殖利率（以買進價）', d.yieldPct == null ? '—' : `${fmt(d.yieldPct, 2)}%`)] : [Object.assign(document.createElement('p'), { className: 'muted', textContent: '請填入每股股利與持股數。' })]));
             renderBatches();

@@ -235,7 +235,8 @@
         <h3>批次轉換怎麼用</h3>
         <ol>
         <li>切到「批次轉換」，貼上多行時間戳或日期（每行一筆；從試算表貼上含 Tab 時只取第一欄）。</li>
-        <li>時間戳自動判斷秒 / 毫秒；日期支援 <kbd>2026-10-22</kbd>、<kbd>2026/10/22 08:30:00</kbd>、<kbd>2026-10-22T00:30:00Z</kbd>、<kbd>…+08:00</kbd>、毫秒小數。沒寫時區的日期以上方「顯示時區」解讀。</li>
+        <li>也吃 12 小時制與全形：<kbd>2024-05-20 8:30 PM</kbd>（= 20:30）、<kbd>2024-05-20 下午3:30</kbd>（上午 / 下午 / 晚上 / 凌晨 / 中午）；12:00 AM = 00:00、12:00 PM = 12:00；全形數字會自動轉半形。</li>
+                <li>時間戳自動判斷秒 / 毫秒；日期支援 <kbd>2026-10-22</kbd>、<kbd>2026/10/22 08:30:00</kbd>、<kbd>2026-10-22T00:30:00Z</kbd>、<kbd>…+08:00</kbd>、毫秒小數。沒寫時區的日期以上方「顯示時區」解讀。</li>
         <li>每列同時給出秒、毫秒、顯示時區時間、UTC、ISO 8601；無法辨識的列用紅字標出原因。按「複製成 TSV」可直接貼回試算表。</li>
         </ol>
         <h3>批次轉換的民國年與中文日期</h3>
@@ -307,9 +308,8 @@ ULID 01ARZ3NDEKTSV4RRFFQ69G5FAV
             const [y, mo, d, h, mi, s] = m.slice(1).map(x => +x || 0);
             const asUtc = Date.UTC(y, mo - 1, d, h, mi, s);
             if (new Date(asUtc).getUTCMonth() !== mo - 1) return NaN;
-            let ms = asUtc - zoneOffsetMin(asUtc, tz) * 60000;
-            ms = asUtc - zoneOffsetMin(ms, tz) * 60000;
-            return ms;
+            const o1 = zoneOffsetMin(asUtc, tz) * 60000, o2 = zoneOffsetMin(asUtc - o1, tz) * 60000;
+            return zoneOffsetMin(asUtc - o2, tz) * 60000 === o2 ? asUtc - o2 : asUtc - o1; // 不存在的時刻（春季跳時）順延一小時，例：02:30 → 03:30
         }
         function relative(diffMs) {
             const a = Math.abs(diffMs) / 1000, ago = diffMs <= 0;
@@ -414,10 +414,24 @@ ULID 01ARZ3NDEKTSV4RRFFQ69G5FAV
             const p = zoneParts(ms, tz), r = p.year - 1911;
             return `${r > 0 ? `民國${r}年` : `民國前${1 - r}年`}${P2(p.month)}月${P2(p.day)}日 ${P2(p.hour)}:${P2(p.minute)}:${P2(p.second)}`;
         }
+        // 12 小時制：「日期 8:30 PM」「日期 下午3:30」→ 24 小時制字串；沒有上午 / 下午標記回傳 null；小時不在 1–12 回傳 { err }
+        function normMeridiem(t) {
+            let m = /^(.*\S)\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap])\.?m\.?$/i.exec(t), date, h, mi, sec, pm, noon = false;
+            if (m) { [, date, h, mi, sec] = m; pm = m[5].toLowerCase() === 'p'; }
+            else if ((m = /^(.*?\S)\s*(上午|早上|凌晨|中午|下午|晚上)\s*(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(t))) {
+                [, date, , h, mi, sec] = m; pm = /下午|晚上|中午/.test(m[2]); noon = m[2] === '中午';
+            } else return null;
+            h = +h;
+            if (h < 1 || h > 12) return { err: '12 小時制的小時要在 1–12' };
+            h = noon && h >= 11 ? h : pm ? (h === 12 ? 12 : h + 12) : (h === 12 ? 0 : h);   // 中午 11、12 點照寫
+            return { s: `${date} ${P2(h)}:${mi}${sec ? ':' + sec : ''}` };
+        }
         // 解析一行：時間戳（秒 / 毫秒）或日期字串。回傳 { ok, kind, ms } 或 { ok: false, reason }
         function parseTimeLine(line, tz) {
-            const t = String(line ?? '').trim();
+            let t = String(line ?? '').normalize('NFKC').trim();
             if (!t) return { ok: false, reason: '空白' };
+            const ap = normMeridiem(t);
+            if (ap) { if (ap.err) return { ok: false, reason: ap.err }; t = ap.s; }
             const cn = /^[+-]?\d+(\.\d+)?$/.test(t) ? null : normCnDate(t);
             if (cn) { const r = parseTimeLine(cn.s, tz); return r.ok ? { ...r, kind: cn.kind } : r; }
             if (/[年月日]/.test(t) && /[一二三四五六七八九十〇零]/.test(t)) return { ok: false, reason: '中文數字日期不處理（請改用阿拉伯數字，如 2024年5月20日）' };

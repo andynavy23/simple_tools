@@ -144,6 +144,16 @@
             <div class="tw" id="spOut"></div>
         </div>
 
+        <div class="card" id="ptCard">
+            <h2>配速對照</h2>
+            <p class="note" style="margin-top:0">輸入一個配速（m:ss /km），列出 5K / 10K / 半馬 / 全馬的完賽時間，並列出前後每差 5 秒的配速方便比較。留空就用上面算出的配速；不會儲存。</p>
+            <label class="f" for="ptV">配速（m:ss /km）</label>
+            <input id="ptV" class="w" inputmode="text" autocomplete="off" placeholder="例如 5:00，留空 = 用上面的配速" aria-label="對照用配速">
+            <label class="f" for="ptN">前後各列幾行（每行差 5 秒，0–10）</label>
+            <input id="ptN" class="w" inputmode="numeric" value="2" aria-label="前後各列幾行">
+            <div class="tw" id="ptOut" style="margin-top:10px"></div>
+        </div>
+
         <div class="card" id="trCard">
             <h2>越野跑爬升配速</h2>
             <p class="note" style="margin-top:0">累積爬升會拖慢配速。用 km-effort（等效平地距離 = 距離 + 累積爬升 ÷ 100）換算，另列健行用的 Naismith 法供對照。只是粗估，地形、海拔與天氣差異很大。</p>
@@ -191,6 +201,7 @@ Riegel（k = 1.06）：10K ≈ 52:07、半馬 ≈ 1:55:36、全馬 ≈ 4:02:49</
             <li>秒數會四捨五入顯示，例如 59.5 秒顯示為 1:00。</li>
             <li>半馬 21.0975 公里、全馬 42.195 公里；1 英里 = 1.609344 公里。</li>
             <li>「記住的輸入」只存上次選項這一筆小資料（固定大小，不會累積），可用最下方按鈕清除，也能用右上角 💾 備份。</li>
+            <li>「配速對照」：輸入一個配速（例 5:00 /km），列出 5K / 10K / 半馬 / 全馬的完賽時間（5:00 → 25:00、50:00、1:45:29、3:30:59），並列出前後每差 5 秒的配速（行數 0–10）。留空會用上面算出的配速；不會儲存。</li>
             <li>心率區間請用「健康計算機」。</li>
             <li>「越野跑爬升配速」：填距離、累積爬升，再填平地配速（得到預估完賽時間與實際平均配速），或填預計完賽時間（得到等效平地配速）。公式是 km-effort：等效平地距離 = 距離 + 累積爬升 ÷ 100（每爬 100 m 約等於多跑 1 km），並列健行用的 Naismith 法（平地 5 km/h，每爬升 600 m 加 1 小時）對照。例：25 km、爬升 1,200 m、平地 6:00 → 等效 37 km、約 3:42:00。粗估值，不會儲存。</li>
         </ul>
@@ -298,6 +309,15 @@ Riegel（k = 1.06）：10K ≈ 52:07、半馬 ≈ 1:55:36、全馬 ≈ 4:02:49</
             return o;
         }
 
+        // 配速對照：以 base（秒 / 公里）為中心，上下各 n 行、每行差 step 秒；每行列 5K / 10K / 半馬 / 全馬完賽秒數。配速 ≤ 0 的行略過
+        const PT_DISTS = [['5K', 5], ['10K', 10], ['半馬', 21.0975], ['全馬', 42.195]];
+        function paceTable(base, n = 2, step = 5) {
+            if (!(base > 0) || !(base <= 36000)) return [];
+            n = Math.min(10, Math.max(0, Math.floor(n) || 0));
+            const rows = [];
+            for (let i = -n; i <= n; i++) { const spk = base + i * step; if (spk > 0) rows.push({ spk, center: i === 0, times: PT_DISTS.map(([, d]) => spk * d) }); }
+            return rows;
+        }
         // 越野跑爬升：km-effort 等效平地距離 = 距離 + 累積爬升 / 100；Naismith（健行）= 距離 / 5 km/h + 爬升 / 600 m 每小時
         const trailEffort = (distKm, ascentM) => (distKm > 0 && distKm <= MAX_KM && ascentM >= 0 && ascentM <= 100000 ? distKm + ascentM / 100 : NaN);
         // 已知平地配速（秒 / 公里）→ 預估完賽時間與實際平均配速
@@ -330,6 +350,7 @@ Riegel（k = 1.06）：10K ≈ 52:07、半馬 ≈ 1:55:36、全馬 ≈ 4:02:49</
             const m = o.mode;
             $('#boxDist').hidden = m === 'dist'; $('#boxTime').hidden = m === 'pace'; $('#boxRate').hidden = m === 'time';
             const r = calc(m, readInputs()), res = $('#res');
+            lastSpk = r.err ? NaN : r.secPerKm; renderPt();
             res.replaceChildren(); $('#err').textContent = '';
             for (const c of ['#rgCard', '#spCard']) $(c).hidden = !!r.err;
             if (r.err) { $('#err').textContent = r.err; $('#resCard').hidden = false; res.append(li('請輸入完整資料', '—')); return; }
@@ -347,6 +368,14 @@ Riegel（k = 1.06）：10K ≈ 52:07、半馬 ≈ 1:55:36、全馬 ≈ 4:02:49</
             $('#spNote').textContent = rows.length > 400 ? '距離太長，只列出前 400 段' : `每 ${L} 一段` + (ng ? `；前半約 ${fmtPace(r.secPerKm * (unit === 'mi' ? KM_PER_MI : 1) * (1 + ng / 100))} /${L}，後半約 ${fmtPace(r.secPerKm * (unit === 'mi' ? KM_PER_MI : 1) * (1 - ng / 100))} /${L}` : '，等速');
             sp.replaceChildren(table([L, '本段', '累計', `配速 /${L}`], rows.slice(0, 400).map(s => [s.len < 1 ? fmtNum(s.n - 1 + s.len, 2) : String(s.n), fmtTime(s.segTime), fmtTime(s.cumTime), fmtPace(s.pace)])));
         }
+        let lastSpk = NaN;
+        function renderPt() {
+            const t = $('#ptV').value.trim(), base = t ? parseTime(t) : lastSpk, n = $('#ptN').value.trim() === '' ? 2 : parseNum($('#ptN').value), out = $('#ptOut');
+            const rows = paceTable(base, n);
+            if (!rows.length || !(n >= 0 && n <= 10)) { out.textContent = !(n >= 0 && n <= 10) ? '行數請輸入 0–10' : '請輸入配速（例如 5:00），或先在上面填好距離與時間'; return; }
+            out.replaceChildren(table(['配速 /km', ...PT_DISTS.map(d => d[0])], rows.map(r => [fmtPace(r.spk) + (r.center ? ' ◀' : ''), ...r.times.map(fmtTime)])));
+        }
+        $('#ptCard').addEventListener('input', renderPt);
         function table(head, rows) {
             const t = document.createElement('table'), th = t.createTHead().insertRow();
             head.forEach(h => th.appendChild(Object.assign(document.createElement('th'), { textContent: h })));

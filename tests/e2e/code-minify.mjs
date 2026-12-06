@@ -58,6 +58,11 @@ try {
     // 回到既有語言：動作按鈕恢復「壓縮 / 美化」，原功能照常
     await lang('css'); assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#modes button')].map(b => b.textContent)), ['壓縮', '美化']);
     await setSrc('a { color : red ; }'); await settle(); assert.equal(await val('#dst'), 'a{color:red}');
+    // JS：原始碼語法錯誤時不可寫「驗證通過」，且為警示樣式
+    await lang('js'); await setSrc('function a( { return 1 '); await settle();
+    assert.ok(!(await text('#ver')).includes('驗證通過') && /語法錯誤/.test(await text('#ver')));
+    assert.equal(await page.evaluate(() => document.querySelector('#ver').className), 'warn');
+    await setSrc('function a() { return 1 }'); await settle(); assert.match(await text('#ver'), /驗證通過/);
     assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth + 1), '橫向溢出');
     assert.deepEqual(errors, []);
     await page.close();

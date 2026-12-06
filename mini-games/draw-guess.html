@@ -10,7 +10,7 @@
     <meta property="og:description" content="輪流畫畫或口述、即時猜題的多人連線遊戲。" />
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/mini-games/draw-guess.html" />
-    <meta name="st-keys" content="drawguess-practice">
+    <meta name="st-keys" content="drawguess-practice,st_nick">
     <title>你畫我猜</title>
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
@@ -35,6 +35,8 @@
         <div class="eg">題目「蘋果」：畫一個紅色圓形加上葉子，按「畫好了」，看到答案後覺得別人猜得到，就按「畫得出來」。紀錄會顯示「1 題・畫得出來 1」。</div>
         <h3>小提醒</h3>
         <ul>
+        <li>連線暱稱會記在這台裝置（st_nick，只存一個、不會變多）；想清掉就把暱稱欄清空，再按「建立房間」或「加入」。</li>
+        <li>連線加入後重新整理頁面，會自動回到原房間；按「離開」、被拒絕或被房主移出時就不再自動加入。</li>
         <li>練習紀錄只存在這台裝置的瀏覽器。</li>
         <li>連線計分：猜對 50–100 分（越快越高），畫的人每有一人猜對得 20 分。</li>
         <li>手機畫畫時，畫板上不會捲動頁面。</li>
@@ -45,6 +47,7 @@
 
     <script src="../shared/js/util.js"></script>
     <script src="../shared/js/p2p-room.js"></script>
+    <script>P2PRoom.enhance({ resume: true });</script>
     <style>
         :root {
             --wrap-w: 760px;
@@ -430,6 +433,7 @@
         }
 
         // ---------- 連線 ----------
+        function backToMenu(msg) { if (room) { room.destroy(); room = null; } phase = 'menu'; isHost = false; V = null; myWord = ''; clearCanvas(); $('#chat').replaceChildren(); show('#lobby', false); show('#game', false); show('#menu', true); enableNet(true); netMsg(msg); }
         function onNetError(err, message) { if (phase !== 'menu') return; netMsg(message); enableNet(true); if (room) { room.destroy(); room = null; } }
 
         function hostRoom() {
@@ -477,7 +481,7 @@
                     else if (d.t === 'WORD' && typeof d.word === 'string' && d.word.length <= 8) { myWord = d.word; render(); }
                 },
                 onRejected(reason) { netMsg(reason); enableNet(true); room = null; },
-                onClose() { if (phase !== 'menu') { alert('房主已離開，遊戲結束'); location.reload(); } },
+                onClose() { if (phase !== 'menu') backToMenu('房主已離開，可重新加入或改玩單機'); },
                 onError: onNetError,
             });
         }
@@ -565,7 +569,7 @@
         $('#joinBtn').onclick = joinRoom;
         $('#startBtn').onclick = startGame;
         $('#again').onclick = () => { phase = 'lobby'; room.keepSlots = false; room.prune(); V = null; clearCanvas(); $('#chat').replaceChildren(); room.broadcast({ t: 'STATE', s: { phase: 'lobby', mode: 'draw', names: names(), scores: [], drawer: -1, hint: '', ms: 0, guessed: [], word: '', active: [], round: 0, rounds: 0 } }); renderLobby(); };
-        $('#leave').onclick = () => location.reload();
+        $('#leave').onclick = () => { if (['draw', 'between'].includes(phase) && !confirm('離開會結束這一局，確定要離開？')) return; location.reload(); };
         $('#copyInvite').onclick = () => { const url = P2PRoom.inviteLink(hostId); Util.copyWithFeedback($('#copyInvite'), url, () => prompt('請手動複製邀請連結：', url)); };
         function sendGuess() { const t = $('#guess').value.trim(); if (!t) return; $('#guess').value = ''; if (isHost) onGuess(my, t); else room.send({ t: 'GUESS', text: t }); }
         $('#guessBtn').onclick = sendGuess;

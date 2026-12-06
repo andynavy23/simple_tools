@@ -195,7 +195,7 @@
         </ul>
         <h3>怎麼用</h3>
         <ol>
-        <li>上方「今日倒數」填目標名稱、開始與目標時間，會即時倒數並顯示進度條</li>
+        <li>上方「今日倒數」填目標名稱、開始與目標時間，會即時倒數並顯示進度條；目標時間早於開始時間表示隔天（夜班 22:00–06:00，凌晨 03:00 仍算進行中）</li>
         <li>下方輸入名稱與日期，要每年重複就勾「每年重複（紀念日）」，按「新增」</li>
         <li>列表依距離排序，每筆右邊的 × 可以刪除</li>
         <li>每筆展開「清單」可新增項目（Enter）、勾選完成，或按「加入旅行行李範本」「加入行前待辦範本」一次補上常用項目</li>
@@ -256,7 +256,13 @@
         // 今日倒數：以「一天中的第幾秒」計算。start / end 為秒數（0–86399），now 為目前秒數
         // 回傳 { state: 'before' | 'during' | 'after' | 'invalid', remaining（秒）, elapsedAfter（秒）, fraction（0–1）}
         function todayProgress(now, start, end) {
-            if (!(end > start)) return { state: 'invalid', remaining: 0, elapsedAfter: 0, fraction: 0 };
+            if (!Number.isFinite(start) || !Number.isFinite(end) || end === start) return { state: 'invalid', remaining: 0, elapsedAfter: 0, fraction: 0 };
+            if (end < start) {   // 跨午夜（夜班 22:00–06:00）：目標算隔天；已過目標、還沒到開始的白天 = before
+                const e = end + 86400;
+                if (now >= start) return { state: 'during', remaining: e - now, elapsedAfter: 0, fraction: (now - start) / (e - start) };
+                if (now < end) return { state: 'during', remaining: end - now, elapsedAfter: 0, fraction: (now + 86400 - start) / (e - start) };
+                return { state: 'before', remaining: e - now, elapsedAfter: 0, fraction: 0 };
+            }
             if (now < start) return { state: 'before', remaining: end - now, elapsedAfter: 0, fraction: 0 };
             if (now >= end) return { state: 'after', remaining: 0, elapsedAfter: now - end, fraction: 1 };
             return { state: 'during', remaining: end - now, elapsedAfter: 0, fraction: (now - start) / (end - start) };
@@ -500,7 +506,7 @@
             const d = new Date(), now = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds(), label = $('#tLabel').value.trim() || '目標';
             const r = todayProgress(now, toSec($('#tStart').value), toSec($('#tEnd').value));
             $('#tProg').value = r.fraction;
-            if (r.state === 'invalid') { $('#tBig').textContent = '--:--:--'; $('#tSub').textContent = '請設定開始與目標時間（目標要晚於開始）'; return; }
+            if (r.state === 'invalid') { $('#tBig').textContent = '--:--:--'; $('#tSub').textContent = '請設定開始與目標時間（開始與目標不能相同；目標早於開始表示隔天，例：22:00–06:00）'; return; }
             $('#tBig').textContent = r.state === 'after' ? '🎉' : hms(r.remaining);
             $('#tSub').textContent = r.state === 'before' ? `距離${label}還有，今天還沒開始（${$('#tStart').value} 開始）` : r.state === 'during' ? `距離${label}還有 ・ 已過 ${Math.round(r.fraction * 100)}%` : `已經${label}了 ${Math.floor(r.elapsedAfter / 60)} 分鐘`;
         }

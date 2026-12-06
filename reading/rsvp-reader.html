@@ -44,6 +44,7 @@
         <p class="muted" id="msg"></p>
         <div class="row" style="margin-top:8px">
             <button class="primary" id="go">開始</button><button id="back">倒退 10 詞</button><button id="reset">從頭</button>
+            <button id="sample">範例文章</button><button id="pick">載入 .txt</button><input type="file" id="file" accept=".txt,text/plain" hidden>
         </div>
     </div>
 
@@ -59,7 +60,8 @@
         <ol>
         <li>把文章貼進文字框。</li>
         <li>用滑桿調速度（詞/分），中文可選每段 1–5 字。</li>
-        <li>按「開始」；再按一次暫停。「倒退 10 詞」重看剛才的、「從頭」重來。</li>
+        <li>按「開始」；再按一次暫停。「倒退 10 詞」重看剛才的、「從頭」重來。沒有文章可先按「範例文章」，或「載入 .txt」（需 UTF-8 編碼）。</li>
+        <li>快捷鍵：空白鍵開始 / 暫停、← 倒退 10 詞、→ 前進 10 詞；點閃字區也能暫停。播放中文字框會收起，暫停後恢復；手機播放中會保持螢幕不休眠（瀏覽器不支援就略過）。</li>
         </ol>
         <h3>範例</h3>
         <div class="eg">貼入「今天天氣很好，我們去公園散步。」，每段 3 字：依序閃出「今天天」「氣很好」「我們去」「公園散」「步」，逗號與句號後會多停一下。</div>
@@ -91,6 +93,7 @@
         // --- /pure ---
 
         const $ = (s) => document.querySelector(s);
+        const SAMPLE = '快速閱讀的重點，在於讓眼睛少移動。今天天氣很好，我們去公園散步，路上遇到很多朋友。Speed reading works by showing one word at a time, so your eyes can stay in one place. Try raising the speed slowly, and take a break when you feel tired.';
         let toks = [], i = 0, timer = 0, playing = false, built = '';
         const show = () => {
             const t = toks[i]; if (!t) return;
@@ -104,7 +107,21 @@
             if (key !== built) { toks = rsvpTokens($('#src').value, +$('#chunk').value); built = key; i = 0; }
             return toks.length > 0;
         }
-        function stop() { playing = false; clearTimeout(timer); $('#go').textContent = i >= toks.length - 1 && toks.length ? '再讀一次' : '繼續'; }
+        // 播放中持有 Wake Lock（參考 pomodoro）；分頁隱藏時系統自動釋放，回前景由 wakeSync 重取；不支援就略過
+        let wakeLock = null, wakeBusy = false;
+        async function wakeSync() {
+            try {
+                if (playing && !wakeLock && !wakeBusy && navigator.wakeLock && !document.hidden) {
+                    wakeBusy = true;
+                    const l = await navigator.wakeLock.request('screen');
+                    wakeBusy = false;
+                    if (!playing) { l.release(); return; }
+                    wakeLock = l; l.addEventListener('release', () => { if (wakeLock === l) wakeLock = null; });
+                } else if (!playing && wakeLock) { const l = wakeLock; wakeLock = null; l.release(); }
+            } catch (e) { wakeBusy = false; }
+        }
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeSync(); });
+        function stop() { playing = false; clearTimeout(timer); $('#src').hidden = false; wakeSync(); $('#go').textContent = i >= toks.length - 1 && toks.length ? '再讀一次' : '繼續'; }
         function tick() {
             show();
             if (i >= toks.length - 1) return stop();
@@ -114,10 +131,26 @@
             if (playing) { stop(); return; }
             if (!build()) { $('#msg').textContent = '請先貼上文章'; return; }
             if (i >= toks.length - 1) i = 0;
-            playing = true; $('#go').textContent = '暫停'; tick();
+            playing = true; $('#src').hidden = true; $('#go').textContent = '暫停'; wakeSync(); tick();
+        };
+        $('#stage').onclick = () => { if (playing) stop(); };
+        document.addEventListener('keydown', (e) => {
+            if (e.ctrlKey || e.metaKey || e.altKey || /^(TEXTAREA|INPUT|SELECT|BUTTON)$/.test(e.target.tagName)) return;
+            if (e.key === ' ') { e.preventDefault(); $('#go').click(); }
+            else if (e.key === 'ArrowLeft') { e.preventDefault(); $('#back').click(); }
+            else if (e.key === 'ArrowRight' && build()) { e.preventDefault(); i = Math.min(toks.length - 1, i + 10); show(); if (playing) { clearTimeout(timer); tick(); } }
+        });
+        const loaded = () => { built = ''; i = 0; $('#go').textContent = '開始'; if (build()) { $('#stage').textContent = '按「開始」'; $('#msg').textContent = `已載入，共 ${toks.length} 詞`; } };
+        $('#sample').onclick = () => { if (playing) stop(); $('#src').value = SAMPLE; loaded(); };
+        $('#file').onchange = async (e) => {
+            const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+            if (playing) stop();
+            try { $('#src').value = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer()).slice(0, 200000); loaded(); }
+            catch (_) { $('#msg').textContent = '無法讀取：請使用 UTF-8 編碼的 .txt'; }
         };
         $('#back').onclick = () => { if (build()) { i = Math.max(0, i - 10); show(); if (playing) { clearTimeout(timer); tick(); } } };
-        $('#reset').onclick = () => { clearTimeout(timer); playing = false; built = ''; if (build()) show(); $('#go').textContent = '開始'; };
+        $('#pick').onclick = () => $('#file').click();
+        $('#reset').onclick = () => { clearTimeout(timer); playing = false; $('#src').hidden = false; wakeSync(); built = ''; if (build()) show(); $('#go').textContent = '開始'; };
         $('#wpm').oninput = () => { $('#wpmV').textContent = $('#wpm').value; };
         $('#src').oninput = () => { if (playing) stop(); };
     </script>

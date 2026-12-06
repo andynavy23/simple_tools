@@ -830,6 +830,17 @@
 
             let saved = ''; try { saved = localStorage.getItem('artale_v4_name'); } catch (e) { }
             if (saved) document.getElementById('nickname').value = saved;
+            if (rId) {      // 邀請連結落地：提示並把暱稱欄帶進視窗
+                const nk = document.getElementById('nickname');
+                document.getElementById('nickHint').textContent = '※ 朋友邀你加入房間：確認暱稱後，按「加入房間」';
+                nk.focus({ preventScroll: true }); nk.scrollIntoView({ block: 'center' });
+            }
+            const cp = document.getElementById('copyInviteBtn');
+            if (navigator.share && cp) {      // 有系統分享（LINE / 訊息）才多一顆「分享」
+                const b = document.createElement('button');
+                b.className = cp.className; b.textContent = '分享'; b.onclick = () => navigator.share({ title: '來玩團練小工具', url: P2PRoom.inviteLink(room ? room.id : myId) }).catch(() => { });
+                cp.after(b);
+            }
         };
 
         // --- 暱稱邏輯 ---
@@ -1215,19 +1226,22 @@
         function confetti(o = {}) {
             const cv = document.createElement('canvas');
             cv.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4000';
-            cv.width = innerWidth; cv.height = innerHeight;
+            const W = innerWidth, H = innerHeight, dpr = devicePixelRatio || 1;      // 畫布乘 devicePixelRatio 才不糊；座標仍用 CSS 像素
+            cv.width = W * dpr; cv.height = H * dpr;
             document.body.appendChild(cv);
             const g = cv.getContext('2d'), cols = ['#ff9d00', '#00d2ff', '#7bff00', '#ff00ea', '#ffe600'];
             const ps = Array.from({ length: o.particleCount || 100 }, () => {
                 const a = (-90 + (Math.random() - .5) * (o.spread || 70)) * Math.PI / 180, v = 6 + Math.random() * 10;
-                return { x: cv.width / 2, y: cv.height * ((o.origin || {}).y ?? .5), vx: Math.cos(a) * v, vy: Math.sin(a) * v, c: cols[Math.random() * cols.length | 0] };
+                return { x: W / 2, y: H * ((o.origin || {}).y ?? .5), vx: Math.cos(a) * v, vy: Math.sin(a) * v, c: cols[Math.random() * cols.length | 0] };
             });
-            let f = 0;
-            (function tick() {
-                g.clearRect(0, 0, cv.width, cv.height);
-                ps.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += .35; p.vx *= .99; g.fillStyle = p.c; g.fillRect(p.x, p.y, 8, 8); });
-                if (++f < 90) requestAnimationFrame(tick); else cv.remove();
-            })();
+            let t0 = 0, last = 0;
+            requestAnimationFrame(function tick(ts) {      // 以 rAF 時間戳換算（1 單位 = 1/60 秒），60Hz / 120Hz 看起來一樣，總長 1.5 秒
+                if (!t0) t0 = last = ts;
+                const dt = Math.min((ts - last) / (1000 / 60), 4), damp = Math.pow(.99, dt); last = ts;
+                g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+                ps.forEach(p => { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += .35 * dt; p.vx *= damp; g.fillStyle = p.c; g.fillRect(p.x, p.y, 8, 8); });
+                if (ts - t0 < 1500) requestAnimationFrame(tick); else cv.remove();
+            });
         }
         function playLevelUpSound() {
             try {

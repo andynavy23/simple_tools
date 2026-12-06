@@ -68,7 +68,7 @@
         <h1>中文數字與金額大寫</h1>
         <p class="sub">數字、中文小寫、大寫（支票）與民國日期互轉，全部在本機計算。</p>
 
-        <div class="tabs" id="tabs"><button data-t="num" aria-pressed="true">數字 / 金額</button><button data-t="date" aria-pressed="false">日期 / 民國年</button></div>
+        <div class="tabs" id="tabs"><button data-t="num" aria-pressed="true">數字 / 金額</button><button data-t="date" aria-pressed="false">日期 / 民國年</button><button data-t="batch" aria-pressed="false">批次</button></div>
 
         <div id="pgNum">
             <div class="card">
@@ -79,6 +79,16 @@
             </div>
             <div class="card" id="nOutCard" hidden>
                 <div id="nOut"></div>
+            </div>
+        </div>
+
+        <div id="pgBatch" hidden>
+            <div class="card">
+                <h2>每行一筆</h2>
+                <textarea id="bIn" rows="6" style="width:100%" autocomplete="off" spellcheck="false" placeholder="12345.67&#10;壹萬元整&#10;1000" aria-label="多行數字"></textarea>
+                <p class="note" id="bNote">阿拉伯數字轉成金額大寫、中文轉回阿拉伯數字；最多 200 行。</p>
+                <div id="bOut"></div>
+                <button id="bCopy" disabled>複製全部結果</button>
             </div>
         </div>
 
@@ -108,6 +118,8 @@
         <li>「數字 / 金額」分頁：輸入阿拉伯數字（可含逗號、小數、負號）或中文數字，會自動判斷方向，並列出阿拉伯數字、千分位、中文小寫、大寫與金額大寫，每列可複製。</li>
         <li>中文輸入可用小寫（一百二十三）、大寫（壹佰貳拾參）、逐字（二〇二四）或金額（壹萬元整），簡體的「万、亿、两」也能讀。</li>
         <li>「10–19 省略開頭的一」可切換「十一」與「一十一」；金額大寫固定寫「壹拾」。</li>
+        <li>「批次」分頁：每行一筆（最多 200 行），阿拉伯數字轉金額大寫、中文轉回阿拉伯數字；錯誤的行會標示原因，「複製全部結果」每行一筆（錯誤行為「（錯誤）原因」）。</li>
+        <li>全形數字（１２，３４５）會自動當半形；日期可寫「民國元年1月1日」。</li>
         <li>「日期 / 民國年」分頁：輸入西元（2024-03-05）、民國（113/3/5）或中文日期；3 位數以下的年份視為民國，也可加「民國」「西元」前綴。按「今天」帶入今天。</li>
         </ol>
         <h3>範例</h3>
@@ -142,7 +154,7 @@
 
         // 阿拉伯數字字串 → { ok, neg, int, frac }（int 無前導零；錯誤回傳 { ok:false, reason }）
         function parseArabic(s) {
-            s = String(s ?? '').trim().replace(/[,，_\s]/g, '').replace(/^[−－]/, '-');
+            s = String(s ?? '').normalize('NFKC').trim().replace(/[,，_\s]/g, '').replace(/^[−－]/, '-');
             const m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(s);
             if (!m || (!m[2] && !m[3])) return { ok: false, reason: '不是合法的數字' };
             const int = m[2].replace(/^0+(?=\d)/, '') || '0', frac = m[3] || '';
@@ -222,7 +234,7 @@
         // 中文（小寫 / 大寫 / 逐字 / 金額）→ { ok, neg, int, frac }
         function parseCn(src) {
             const cur = (x) => x.replace(/^新[臺台]幣|^NT\$?|^[Nn][Tt][Dd]?/, '');
-            let s = String(src ?? '').trim().replace(/[,，\s]/g, '').replace(/\d/g, c => '零一二三四五六七八九'[c]);
+            let s = String(src ?? '').normalize('NFKC').trim().replace(/[,，\s]/g, '').replace(/\d/g, c => '零一二三四五六七八九'[c]);
             s = cur([...s].map(c => CN_NORM[c] || c).join(''));
             let neg = false;
             if (/^[負-]/.test(s)) { neg = true; s = cur(s.slice(1)); } else if (/^[正+]/.test(s)) s = cur(s.slice(1));
@@ -250,7 +262,7 @@
         }
         // 自動判斷輸入是阿拉伯數字或中文
         function convert(src) {
-            const t = String(src ?? '').trim();
+            const t = String(src ?? '').normalize('NFKC').trim();
             if (!t) return { ok: false, empty: true };
             if (t.length > 200) return { ok: false, reason: '輸入太長（上限 200 字）' };
             const ar = /^[+\-−－]?[\d,，_\s]*\.?\d*$/.test(t) && /\d/.test(t);
@@ -259,18 +271,33 @@
             return { ok: true, from: ar ? 'arabic' : 'cn', p };
         }
 
+        // --- 批次：每行一筆，阿拉伯數字 → 金額大寫（超過 2 位小數改大寫數字）、中文 → 阿拉伯數字；空行略過，上限 200 行 ---
+        const BATCH_MAX = 200;
+        function batchConvert(text) {
+            const all = String(text ?? '').split(/\r?\n/).map((t, i) => [i + 1, t.trim()]).filter(([, t]) => t);
+            const rows = all.slice(0, BATCH_MAX).map(([line, raw]) => {
+                const r = convert(raw);
+                if (!r.ok) return { line, raw, ok: false, out: r.reason };
+                if (r.from === 'cn') return { line, raw, ok: true, out: numStr(r.p) };
+                const m = moneyCn(r.p);
+                return { line, raw, ok: true, out: m.ok ? m.text : numToCn(r.p, 'upper') };
+            });
+            return { rows, truncated: all.length > BATCH_MAX, total: all.length };
+        }
+
         // --- 日期 ---
         const dim = (y, m) => [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
         function partInt(s) {
+            if (s === '元') return 1;                         // 民國元年、元月
             if (/^\d{1,4}$/.test(s)) return +s;
             const v = cnInt([...s].map(c => CN_NORM[c] || c).join(''));
             return v !== null && v.length <= 4 ? +v : NaN;
         }
         // '2024-03-05' / '113/3/5' / '民國113年3月5日' / '民國一一三年三月五日' → { ok, y(西元), m, d }
         function parseDate(src) {
-            let s = String(src ?? '').trim();
+            let s = String(src ?? '').normalize('NFKC').trim();
             if (!s) return { ok: false, empty: true };
-            const pm = /^(中華民國|民國|民国|民前|民國前|西元|公元|AD)\s*/i.exec(s);
+            const pm = /^(中華民國前|中華民國|民國前|民國|民国|民前|西元|公元|AD)\s*/i.exec(s);
             const pre = pm ? pm[1] : ''; if (pm) s = s.slice(pm[0].length);
             const parts = s.split(/[年月日\/.\-\s]+/).filter(Boolean);
             if (parts.length !== 3) return { ok: false, reason: '格式不對，需要 年、月、日（例：2024-03-05、113/3/5）' };
@@ -337,10 +364,19 @@
         $('#nClear').onclick = () => { $('#n').value = ''; showNum(); $('#n').focus(); };
         $('#d').oninput = showDate;
         $('#dToday').onclick = () => { const t = new Date(); $('#d').value = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; showDate(); };
+        let bText = '';
+        $('#bIn').oninput = () => {
+            const r = batchConvert($('#bIn').value), out = $('#bOut');
+            bText = r.rows.map(x => x.ok ? x.out : `（錯誤）${x.reason ?? x.out}`).join('\n');
+            $('#bCopy').disabled = !r.rows.length;
+            $('#bNote').textContent = r.truncated ? `超過 ${BATCH_MAX} 行上限，後面 ${r.total - BATCH_MAX} 行未處理` : `共 ${r.rows.length} 行，錯誤 ${r.rows.filter(x => !x.ok).length} 行`;
+            out.replaceChildren(...r.rows.map(x => { const d = document.createElement('div'); d.className = 'li' + (x.ok ? '' : ' bad'); const a = document.createElement('span'), b = document.createElement('b'); a.className = 'muted'; a.textContent = x.raw; b.textContent = x.ok ? x.out : '錯誤：' + x.out; d.append(a, b); return d; }));
+        };
+        $('#bCopy').onclick = (e) => copyWithFeedback(e.target, bText);
         $('#tabs').onclick = (e) => {
             const t = e.target.dataset.t; if (!t) return;
             [...$('#tabs').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
-            $('#pgNum').hidden = t !== 'num'; $('#pgDate').hidden = t !== 'date';
+            $('#pgNum').hidden = t !== 'num'; $('#pgDate').hidden = t !== 'date'; $('#pgBatch').hidden = t !== 'batch';
         };
     </script>
 </body>

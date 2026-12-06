@@ -61,6 +61,19 @@
             cursor: pointer;
         }
 
+        /* 數值：標籤（左）值（右）+ 複製圖示，同一張卡的三列 */
+        .vrow { display: grid; grid-template-columns: 3.2em 1fr; gap: 8px; align-items: center; }
+        .vrow > span { color: var(--muted); font-size: 13px; }
+        .vrow button { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+        .vrow button::after { content: "⧉"; margin-left: 8px; opacity: .55; }
+        /* Tailwind 比對：第一行 色塊 + 名稱（ΔE 靠右），第二行三個 class 等寬 */
+        .tw { display: grid; grid-template-columns: 28px 1fr; gap: 6px 8px; align-items: center; }
+        .twsw { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line); }
+        .twinfo { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+        .tmuted { color: var(--muted); font-size: 13px; white-space: nowrap; align-self: center; }
+        .tw3 { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+        .tw3 button { min-width: 0; font-size: 12px; padding: 5px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
         .sample {
             border-radius: 14px;
             padding: 16px;
@@ -480,14 +493,15 @@
             const hsl = rgbToHsl(c);
             $('#swatch').style.background = toHex(c);
             renderPalette(); renderTw(c);
-            const vals = [toHex(c), `rgb(${c.r}, ${c.g}, ${c.b})`, `hsl(${hsl.h}, ${hsl.s}%, ${hsl.l}%)`];
-            $('#vals').replaceChildren(...vals.map(v => {
-                const row = document.createElement('div'), b = document.createElement('button');
-                row.className = 'li val';
+            const vals = [['HEX', toHex(c)], ['RGB', `rgb(${c.r}, ${c.g}, ${c.b})`], ['HSL', `hsl(${hsl.h}, ${hsl.s}%, ${hsl.l}%)`]];
+            $('#vals').replaceChildren(...vals.map(([label, v]) => {
+                const row = document.createElement('div'), l = document.createElement('span'), b = document.createElement('button');
+                row.className = 'li val vrow';
+                l.textContent = label;
                 b.textContent = v;
                 b.title = '點擊複製';
                 b.onclick = () => Util.copyWithFeedback(b, v);
-                row.append(b);
+                row.append(l, b);
                 return row;
             }));
         }
@@ -495,12 +509,12 @@
         function renderTw(c) {
             const near = nearestTailwind(c, 5);
             $('#twList').replaceChildren(...near.map(t => {
-                const row = document.createElement('div'), sw = document.createElement('span'), info = document.createElement('span');
-                row.className = 'li val'; row.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap';
-                sw.style.cssText = 'width:28px;height:28px;border-radius:8px;border:1px solid var(--line);flex:none;background:' + t.hex;
-                info.style.cssText = 'flex:1 1 140px;min-width:0'; info.textContent = t.name + ' ' + t.hex + ' · ΔE ' + t.de.toFixed(1) + (t.de < 1 ? '（相同）' : t.de < 5 ? '（很接近）' : t.de > 10 ? '（差很多）' : '');
-                row.append(sw, info);
-                for (const pre of ['bg', 'text', 'border']) { const b = document.createElement('button'), cls = pre + '-' + t.name; b.textContent = cls; b.title = '點擊複製'; b.onclick = () => Util.copyWithFeedback(b, cls); row.append(b); }
+                const mk = (tag, cls, txt) => { const e = document.createElement(tag); e.className = cls; if (txt) e.textContent = txt; return e; };
+                const row = mk('div', 'li val tw'), sw = mk('span', 'twsw'), info = mk('span', 'twinfo'), cls3 = mk('div', 'tw3');
+                sw.style.background = t.hex;
+                info.append(mk('span', '', t.name + ' ' + t.hex), mk('small', 'tmuted', ' · ΔE ' + t.de.toFixed(1) + (t.de < 1 ? '（相同）' : t.de < 5 ? '（很接近）' : t.de > 10 ? '（差很多）' : '')));
+                for (const pre of ['bg', 'text', 'border']) { const b = mk('button', '', pre + '-' + t.name), cls = b.textContent; b.title = '點擊複製 ' + cls; b.onclick = () => Util.copyWithFeedback(b, cls); cls3.append(b); }
+                row.append(sw, info, cls3);
                 return row;
             }));
         }

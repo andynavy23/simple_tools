@@ -251,7 +251,8 @@
         <div class="card">
             <h2>本月明細</h2>
             <div id="list"></div>
-            <div class="row" style="margin-top:10px"><button class="sm" id="export">匯出全部 CSV</button><button class="sm" id="prune">刪除一年前的紀錄</button><button class="sm" id="clear">清除全部資料</button></div>
+            <div id="impBox" hidden style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"></div>
+            <div class="row" style="margin-top:10px"><button class="sm" id="export">匯出全部 CSV</button><button class="sm" id="import">匯入 CSV</button><input type="file" id="impFile" accept=".csv,text/csv,text/plain" hidden aria-label="選擇要匯入的 CSV"><button class="sm" id="prune">刪除一年前的紀錄</button><button class="sm" id="clear">清除全部資料</button></div>
         </div>
     </div>
 
@@ -277,6 +278,7 @@
         <li>50/30/20 預算（展開「50/30/20 預算」）：月收入留白就用該月記帳的收入；調整三個比例（要加起來 100），並把每個支出分類設成「需要」或「想要」，只要設一次。下方即時對照該月實際：需要與想要超過預算標紅，儲蓄實際 = 收入 − 支出。</li>
         <li>財務自由進度（展開「財務自由進度」）：不定期填日期與各類資產、負債，按「新增快照」；上方顯示最新淨資產、目標進度，以及被動收入覆蓋率（該月「投資」分類收入 ÷ 該月支出）。</li>
         <li>旅行 / 專案預算（展開「旅行 / 專案預算」）：先新增專案（可設台幣預算），之後記一筆支出時用「歸入專案」選它；外幣照上面的匯率換算成台幣。專案卡片會顯示合計、預算剩餘、外幣原幣合計與分類。</li>
+        <li>「匯入 CSV」讀本頁匯出的格式（日期、收支、分類、金額、備註，有外幣 / 專案欄也會帶入；標題也接受「類別」「說明」「amount」等別名，沒有「收支」欄就全當支出）。選檔後先預覽：可匯入幾筆、與現有重複（日期 + 收支 + 分類 + 金額 + 備註都相同）略過幾筆、壞列（顯示第幾列與原因）略過；確認後才寫入，匯入後共超過 20000 筆會整批拒絕；匯入後可按「復原匯入」移除剛匯入的那批（離開頁面後無法復原）。不認得的分類歸「其他」，專案只對應已存在的同名專案。檔案上限 5 MB、最多 50000 列。</li>
         <li>「匯出全部 CSV」多出幣別、外幣金額、匯率三欄（台幣明細幣別是 TWD）；「刪除一年前的紀錄」、「清除全部資料」會先確認。</li>
         </ol>
         <h3>範例</h3>
@@ -508,6 +510,47 @@
             total = r2(total);
             return { count: list.length, total, byCur: Object.entries(byCur).map(([c, v]) => [c, r2(v)]), byCat: Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([c, v]) => [c, r2(v)]), budget: trip.budget, left: trip.budget > 0 ? r2(trip.budget - total) : null };
         }
+        // ---------- CSV 匯入 ----------
+        // 讀本頁匯出格式（日期 / 收支 / 分類 / 金額 / 備註 [/ 幣別 / 外幣金額 / 匯率 / 專案]），標題也接受常見別名（類別、說明、amount…）；沒有「收支」欄時一律當支出
+        // 回傳 { err } 或 { add: 要新增的明細, dup: 與現有重複而略過的筆數, bad: [{ row, reason }], total: 匯入後總筆數 }；匯入後超過 max 筆整批拒絕
+        const IMP = { MAX_ROWS: 50000, NOTE: 30 };
+        const CSV_HEAD = { d: ['日期', 'date', '交易日期', '消費日期'], type: ['收支', 'type', '類型'], cat: ['分類', '類別', 'category'], amt: ['金額', 'amount', '台幣金額', '交易金額'], note: ['備註', '說明', 'note', 'description', '摘要'], cur: ['幣別', 'currency'], fx: ['外幣金額'], rate: ['匯率'], trip: ['專案'] };
+        function importExpenses(text, existing, trips = [], max = MAX_ENTRIES) {
+            let rows;
+            try { rows = Util.parseCSV(text); } catch (e) { return { err: 'CSV 格式有問題：' + e.message }; }
+            if (rows.length < 2) return { err: '沒有資料列（第一列要是標題）' };
+            if (rows.length > IMP.MAX_ROWS + 1) return { err: `一次最多匯入 ${IMP.MAX_ROWS} 列` };
+            const head = rows[0].map(h => String(h).trim().toLowerCase()), col = {};
+            for (const k in CSV_HEAD) col[k] = head.findIndex(h => CSV_HEAD[k].some(n => n.toLowerCase() === h));
+            if (col.d < 0 || col.amt < 0) return { err: '找不到「日期」與「金額」欄，請確認第一列是標題（目前：' + rows[0].slice(0, 8).join('、') + '）' };
+            const seen = new Map();
+            for (const e of existing) { const k = importKey(e); seen.set(k, (seen.get(k) || 0) + 1); }
+            const add = [], bad = []; let dup = 0;
+            for (let i = 1; i < rows.length; i++) {
+                const r = rows[i], c = (k) => (col[k] >= 0 && r[col[k]] !== undefined ? String(r[col[k]]).trim() : '');
+                if (r.every(x => String(x).trim() === '')) continue;
+                const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\s.*)?$/.exec(c('d'));
+                const d = m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+                if (!validDate(d)) { bad.push({ row: i + 1, reason: '日期格式不對（要 YYYY-MM-DD）' }); continue; }
+                const as = c('amt').replace(/NT\$?|TWD|元|[$,\s]/gi, ''), amt = /^\d+(\.\d+)?$/.test(as) ? r2(Number(as)) : NaN;
+                if (!(amt > 0 && amt < 1e12)) { bad.push({ row: i + 1, reason: '金額要是大於 0 的數字' }); continue; }
+                const ts = c('type'), type = col.type < 0 || ts === '' ? 'out' : /^(收入|in|income|收)$/i.test(ts) ? 'in' : /^(支出|out|expense|支)$/i.test(ts) ? 'out' : '';
+                if (!type) { bad.push({ row: i + 1, reason: '收支要寫「收入」或「支出」' }); continue; }
+                const cats = type === 'in' ? IN_CATS : OUT_CATS, cs = c('cat');
+                const e = { id: newId() + add.length.toString(36), d, type, cat: cats.includes(cs) ? cs : '其他', amt, note: c('note').replace(/^'(?=[=+\-@\t\r])/, '').slice(0, IMP.NOTE) };
+                const cur = c('cur').toUpperCase();
+                if (cur && cur !== 'TWD') Object.assign(e, cleanFx({ ...e, cur, fx: Number(c('fx')), rate: Number(c('rate')) }));
+                const tn = c('trip'), t = type === 'out' && tn && trips.find(x => x.name === tn);
+                if (t) e.trip = t.id;
+                if (!validEntry(e)) { bad.push({ row: i + 1, reason: '資料不合法' }); continue; }
+                const k = importKey(e), left = seen.get(k) || 0;
+                if (left > 0) { seen.set(k, left - 1); dup++; continue; }
+                add.push(e);
+            }
+            if (existing.length + add.length > max) return { err: `匯入後會超過 ${max} 筆上限（現有 ${existing.length}、要新增 ${add.length}），整批拒絕；請先匯出並刪除舊紀錄` };
+            return { add, dup, bad, total: existing.length + add.length };
+        }
+        const importKey = (e) => [e.d, e.type, e.cat, e.amt, e.note].join('|');
         // --- /pure ---
 
         const $ = (s) => document.querySelector(s);
@@ -545,7 +588,7 @@
                 x.setAttribute('aria-label', '刪除固定支出 ' + f.name);
                 x.onclick = () => { if (!confirm(`刪除固定支出「${f.name}」？已記入明細的紀錄會保留。`)) return; fixed = fixed.filter(y => y.id !== f.id); saveFixed(); renderFixed(); };
                 r.append(main, x); return r;
-            }) : [Object.assign(document.createElement('p'), { className: 'muted', textContent: '還沒有固定支出（房租、訂閱、保險…都可以記）' })]));
+            }) : [Object.assign(document.createElement('p'), { className: 'empty', textContent: '還沒有固定支出（房租、訂閱、保險…都可以記）' })]));
         }
         // 把本月（目前檢視的月份）已經到期的扣款記進明細；每筆用 rid 去重，重複按不會重複記
         function postFixed() {
@@ -573,7 +616,7 @@
                 top.append(Object.assign(document.createElement('span'), { textContent: c }), Object.assign(document.createElement('b'), { textContent: `${money(v)}（${Math.round(v / s.expense * 100)}%）` }));
                 bar.className = 'bar'; fill.style.width = v / s.expense * 100 + '%'; bar.append(fill); d.append(top, bar);
                 return d;
-            }) : [Object.assign(document.createElement('p'), { className: 'muted', textContent: '本月還沒有支出' })]));
+            }) : [Object.assign(document.createElement('p'), { className: 'empty', textContent: '本月還沒有支出' })]));
             $('#list').replaceChildren(...(s.list.length ? s.list.map(e => {
                 const r = document.createElement('div'); r.className = 'item';
                 const main = document.createElement('div'); main.className = 'main';
@@ -634,7 +677,7 @@
                 x.setAttribute('aria-label', '刪除快照 ' + sn.d);
                 x.onclick = () => { if (!confirm(`刪除 ${sn.d} 的資產快照？無法復原。`)) return; snaps = removeSnap(snaps, sn.id); saveSnaps(); renderFire(); };
                 r.append(main, x); return r;
-            }) : [el('p', 'muted', '還沒有資產快照')]));
+            }) : [el('p', 'empty', '還沒有資產快照')]));
         }
         $('#s_date').value = day.today();
         $('#s_add').onclick = () => {
@@ -667,7 +710,7 @@
                     const r = removeTrip(trips, entries, t.id); trips = r.trips; entries = r.entries; saveTrips(); save(); renderTrips(); render();
                 };
                 card.append(main, x); return card;
-            }) : [el('p', 'muted', '還沒有專案')]));
+            }) : [el('p', 'empty', '還沒有專案')]));
         }
         $('#t_add').onclick = () => {
             const r = addTrip(trips, $('#t_name').value, $('#t_budget').value);
@@ -725,7 +768,7 @@
             }
             save();
             $('#amt').value = ''; $('#note').value = ''; if (cur !== 'TWD') onCur();
-            ym = e.d.slice(0, 7); render(); $('#amt').focus();
+            ym = e.d.slice(0, 7); render(); $('#amt').focus(); Util.pop($('#add'));
         };
         $('#fadd').onclick = () => {
             const f = { id: Date.now().toString(36) + rnd(1e6).toString(36), name: $('#fname').value.trim(), amt: parseFloat($('#famt').value), cycle: $('#fcycle').value, start: $('#fstart').value };
@@ -745,6 +788,37 @@
             if (confirm(`刪除 ${cut} 以前的 ${n} 筆紀錄？無法復原，建議先匯出 CSV。`)) { entries = pruneBefore(entries, cut); save(); render(); }
         };
         $('#clear').onclick = () => { if (entries.length && confirm(`確定刪除全部 ${entries.length} 筆紀錄？無法復原（固定支出、專案、預算設定與資產快照不受影響）。`)) { entries = []; save(); render(); } };
+        // CSV 匯入：先預覽（可匯入 / 重複 / 壞列），確認後才寫入；匯入後可「復原匯入」（只移除這次匯入的筆，離開頁面後無法復原）
+        $('#import').onclick = () => $('#impFile').click();
+        $('#impFile').onchange = async () => {
+            const f = $('#impFile').files[0]; $('#impFile').value = '';
+            if (!f) return;
+            if (f.size > 5e6) return warn('檔案太大（上限 5 MB）');
+            showImport(importExpenses(await f.text(), entries, trips));
+        };
+        function showImport(r) {
+            const box = $('#impBox'), p = (t, c) => Object.assign(document.createElement('p'), { className: c || 'note', textContent: t });
+            const btn = (t, fn, cls) => Object.assign(document.createElement('button'), { className: 'sm ' + (cls || ''), textContent: t, onclick: fn });
+            box.hidden = false; box.replaceChildren();
+            const close = btn('關閉', () => { box.hidden = true; box.replaceChildren(); });
+            if (r.err) { box.append(p(r.err, 'note bad'), close); return; }
+            box.append(p(`預覽：可匯入 ${r.add.length} 筆、與現有重複略過 ${r.dup} 筆、壞列略過 ${r.bad.length} 筆。匯入後共 ${r.total} 筆。`));
+            r.bad.slice(0, 10).forEach(b => box.append(p(`第 ${b.row} 列：${b.reason}`, 'note bad')));
+            if (r.bad.length > 10) box.append(p(`…還有 ${r.bad.length - 10} 列壞資料`));
+            r.add.slice(0, 5).forEach(e => box.append(p(`${e.d}　${e.type === 'in' ? '收入' : '支出'}　${e.cat}　${e.amt}　${e.note}`)));
+            if (r.add.length > 5) box.append(p(`…其餘 ${r.add.length - 5} 筆`));
+            const ok = btn('確認匯入', () => {
+                if (!confirm(`匯入 ${r.add.length} 筆到記帳本？匯入後可按「復原匯入」，離開頁面後無法復原。`)) return;
+                entries = [...entries, ...r.add]; save(); render();
+                const ids = new Set(r.add.map(e => e.id));
+                box.replaceChildren(p(`已匯入 ${r.add.length} 筆。`), btn('復原匯入', () => {
+                    if (!confirm(`移除剛剛匯入的 ${ids.size} 筆？（其他明細不受影響）`)) return;
+                    entries = entries.filter(e => !ids.has(e.id)); save(); render(); box.hidden = true; box.replaceChildren();
+                }), close);
+            }, 'primary');
+            ok.disabled = !r.add.length;
+            box.append(ok, btn('取消', close.onclick));
+        }
         fillCur(); $('#cur').value = 'TWD'; fillCats(); render(); renderFixed();
     </script>
 </body>

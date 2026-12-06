@@ -10,7 +10,7 @@
     <meta property="og:description" content="9 路小棋盤圍棋：對電腦、同機雙人或連線對戰，可計時、悔棋、數子、複製 SGF。" />
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/mini-games/go9.html" />
-    <meta name="st-keys" content="go9_opts,go9_stats,go9_game">
+    <meta name="st-keys" content="go9_opts,go9_stats,go9_game,st_nick">
     <title>圍棋 9×9</title>
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
@@ -38,6 +38,7 @@
         <div class="eg">黑 A、白各下數手後，白子在角落只剩一口氣：黑下在它最後一口氣上，白子被提走，黑的「提子」+1。若白想立刻提回、盤面會和上一手前一模一樣，這就是劫，必須先下別處。</div>
         <h3>小提醒</h3>
         <ul>
+        <li>連線暱稱會記在這台裝置（st_nick，只存一個、不會變多）；想清掉就把暱稱欄清空，再按「建立房間」或「加入」。</li>
         <li>難度：簡單帶隨機失誤；普通會看提子、打吃、救子與對手的下一手（每步不到 0.3 秒）。電腦只會自動判斷「單口氣」的死子，複雜的死活請自己標記。</li>
         <li>單局最多 400 手（含虛手），到了自動進入數子，避免無限對局。</li>
         <li>進行中的單機棋局會自動存在這台裝置（鍵 go9_game），下次開啟可「繼續上一局」；結束後自動清除，也可按「放棄」。連線棋局不存，房主關閉頁面棋局就結束。</li>
@@ -47,6 +48,7 @@
 
     <script src="../shared/js/util.js"></script>
     <script src="../shared/js/p2p-room.js"></script>
+    <script>P2PRoom.enhance();</script>
     <style>
         :root {
             --wrap-w: 520px;
@@ -167,6 +169,11 @@
         #stats {
             font-size: 14px;
             line-height: 1.7;
+            color: var(--text);
+            font-variant-numeric: tabular-nums;
+        }
+
+        #stats .lb {
             color: var(--muted);
         }
 
@@ -494,7 +501,7 @@
 
         function renderMenu() {
             $('#level').value = opts.level; $('#side').value = opts.side; $('#ko').value = opts.ko; $('#rule').value = opts.rule; $('#komi').value = String(opts.komi);
-            $('#stats').innerHTML = [['簡單', 'easy'], ['普通', 'normal'], ['連線', 'net']].map(([n, k]) => `${n}：${stats[k][0]} 勝 ${stats[k][1]} 負 ${stats[k][2]} 和`).join('<br>');
+            $('#stats').innerHTML = [['簡單', 'easy'], ['普通', 'normal'], ['連線', 'net']].map(([n, k]) => `<span class="lb">${n}：</span>${stats[k][0]} 勝 ${stats[k][1]} 負 ${stats[k][2]} 和`).join('<br>');
             const s = readSave();
             $('#resume').hidden = $('#giveup').hidden = !s;
             if (s) $('#resume').textContent = `繼續上一局（${s.mode === 'cpu' ? '對電腦' : '雙人'}，第 ${s.g.moves.length} 手）`;
@@ -632,6 +639,7 @@
             if (!P2PRoom.validNick(n)) { netMsg('暱稱請使用 1–10 位中英文或數字'); return null; }
             return n;
         };
+        const backToMenu = (msg) => { if (room) { room.destroy(); room = null; } mode = 'menu'; G = null; clk = null; showScreen('menu'); enableNet(true); netMsg(msg); };
         const onNetError = (err, message) => { netMsg(message); enableNet(true); if (room) { room.destroy(); room = null; } };
         const tcOf = () => ({ min: +$('#tmin').value || 0, inc: +$('#tinc').value || 0 });
         const newClock = () => { clk = tc.min ? { left: { 1: tc.min * 60000, 2: tc.min * 60000 }, inc: tc.inc * 1000, run: 0, at: performance.now() } : null; };
@@ -763,7 +771,7 @@
                 onClose() {
                     if (mode !== 'guest' || leaving) return;
                     try { sessionStorage.removeItem(connKey); } catch (e) { }
-                    alert('房主已離開或連線中斷，遊戲結束'); location.reload();
+                    backToMenu('房主已離開或連線中斷，可重新加入或改玩單機');
                 },
                 onError: (err, message) => { onNetError(err, message); try { sessionStorage.removeItem(connKey); } catch (e) { } },
             });

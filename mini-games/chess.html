@@ -10,7 +10,7 @@
     <meta property="og:description" content="完整規則的西洋棋：對電腦、同機雙人或連線對戰，可計時、悔棋、提示、匯出棋譜。" />
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/mini-games/chess.html" />
-    <meta name="st-keys" content="chess_stats,chess_opts,chess_game">
+    <meta name="st-keys" content="chess_stats,chess_opts,chess_game,st_nick">
     <title>西洋棋</title>
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
@@ -44,6 +44,7 @@
         <div class="eg">單機執白：點 e2 的兵，點 e4，電腦回應。想看看它建議什麼，按「提示」。兵走到第 8 排就選「后」。</div>
         <h3>小提醒</h3>
         <ul>
+        <li>連線暱稱會記在這台裝置（st_nick，只存一個、不會變多）；想清掉就把暱稱欄清空，再按「建立房間」或「加入」。</li>
         <li>難度：簡單偶爾亂走、普通搜尋約 3 步、困難會算更深（每步最多約 1 秒），都在背景執行，不會卡住畫面。</li>
         <li>進行中的單機棋局會自動存在這台裝置（鍵 chess_game），下次開啟可「繼續上一局」；終局後自動清除，也可按「放棄」。連線棋局不會存，房主關閉頁面棋局就結束。</li>
         <li>勝負統計（chess_stats）依難度與連線各記勝 / 負 / 和，只有幾個數字不會變多；「清除勝負紀錄」或「清除全部本機資料」前會先確認，無法復原。選項記在 chess_opts。三個鍵都可用右上角的備份匯出 / 載入；資料壞掉時會自動用預設值或重新開局。</li>
@@ -53,6 +54,7 @@
 
     <script src="../shared/js/util.js"></script>
     <script src="../shared/js/p2p-room.js"></script>
+    <script>P2PRoom.enhance();</script>
     <style>
         :root {
             --wrap-w: 520px;
@@ -346,6 +348,11 @@
         #stats {
             font-size: 14px;
             line-height: 1.7;
+            color: var(--text);
+            font-variant-numeric: tabular-nums;
+        }
+
+        #stats .lb {
             color: var(--muted);
         }
 
@@ -990,7 +997,7 @@
 
         function renderMenu() {
             $('#level').value = opts.level; $('#side').value = opts.side;
-            const lines = [['簡單', 'easy'], ['普通', 'normal'], ['困難', 'hard'], ['連線', 'net']].map(([n, k]) => `${n}：${stats[k][0]} 勝 ${stats[k][1]} 負 ${stats[k][2]} 和`);
+            const lines = [['簡單', 'easy'], ['普通', 'normal'], ['困難', 'hard'], ['連線', 'net']].map(([n, k]) => `<span class="lb">${n}：</span>${stats[k][0]} 勝 ${stats[k][1]} 負 ${stats[k][2]} 和`);
             $('#stats').innerHTML = lines.join('<br>');
             const s = readSave();
             $('#resume').hidden = $('#giveup').hidden = !s;
@@ -1302,6 +1309,7 @@
             if (!P2PRoom.validNick(n)) { netMsg('暱稱請使用 1–10 位中英文或數字'); return null; }
             return n;
         };
+        const backToMenu = (msg) => { if (room) { room.destroy(); room = null; } mode = 'menu'; G = null; clk = null; showScreen('menu'); enableNet(true); netMsg(msg); };
         const onNetError = (err, message) => { netMsg(message); enableNet(true); if (room) { room.destroy(); room = null; } };
         const tcOf = () => ({ min: +$('#tmin').value || 0, inc: +$('#tinc').value || 0 });
         function newClock() {
@@ -1432,7 +1440,7 @@
                 onClose() {
                     if (mode !== 'guest' || leaving) return;
                     try { sessionStorage.removeItem(connKey); } catch (e) { }
-                    alert('房主已離開或連線中斷，遊戲結束'); location.reload();
+                    backToMenu('房主已離開或連線中斷，可重新加入或改玩單機');
                 },
                 onError: (err, message) => { onNetError(err, message); try { sessionStorage.removeItem(connKey); } catch (e) { } },
             });

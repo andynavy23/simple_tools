@@ -11,6 +11,7 @@
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/mini-games/battleship.html" />
     <title>海戰</title>
+    <meta name="st-keys" content="st_nick">
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
     <template id="help">
@@ -49,6 +50,8 @@
         <div class="eg">長 5 的船橫放，點最左上角那格 → 佔最上面一排左邊 5 格；再按「方向」變直，點左邊第 3 排最左格（下一艘長 4）→ 往下佔 4 格，不會碰到第一艘。</div>
         <h3>小提醒</h3>
         <ul>
+        <li>連線暱稱會記在這台裝置（st_nick，只存一個、不會變多）；想清掉就把暱稱欄清空，再按「建立房間」或「加入」。</li>
+        <li>連線加入後重新整理頁面，會自動回到原房間；按「離開」、被拒絕或被房主移出時就不再自動加入。</li>
         <li>船不能出界或重疊，放不下會提示。</li>
         <li>連線時雙方都按「準備好了」才會開戰。</li>
         </ul>
@@ -56,6 +59,7 @@
 
     <script src="../shared/js/util.js"></script>
     <script src="../shared/js/p2p-room.js"></script>
+    <script>P2PRoom.enhance({ resume: true });</script>
     <style>
         .row input[type=text] {
             flex: 1 1 130px;
@@ -485,6 +489,7 @@
         }
 
         // ---------- 連線 ----------
+        const backToMenu = (msg) => { if (room) { room.destroy(); room = null; } G = null; $('#game').hidden = true; $('#menu').hidden = false; enableNet(true); netMsg(msg); };
         const onNetError = (err, message) => { if (G && G.phase !== 'wait') return; netMsg(message); enableNet(true); if (room) { room.destroy(); room = null; } };
 
         function onMessage(d) {
@@ -520,7 +525,7 @@
                 onRoster(players) { names = [players[0].nick, nick]; if (G) render(); },
                 onMessage,
                 onRejected(reason) { netMsg(reason); enableNet(true); room = null; },
-                onClose() { if (G) { alert('房主已離開，遊戲結束'); location.reload(); } },
+                onClose() { if (G) backToMenu('房主已離開，可重新加入或改玩單機'); },
                 onError: onNetError,
             });
         }
@@ -594,7 +599,7 @@
         $('#clr').onclick = () => { if (G.phase === 'place' && !G.myReady) { G.slots = LENS.map(() => null); G.msg = ''; render(); } };
         $('#ready').onclick = setReady;
         $('#again').onclick = () => { out({ t: 'AGAIN' }); gameNo++; newGame(); render(); };
-        $('#leave').onclick = () => location.reload();
+        $('#leave').onclick = () => { if (G && G.phase !== 'over' && !confirm('離開會結束這一局，確定要離開？')) return; location.reload(); };
         $('#copyInvite').onclick = () => { const url = P2PRoom.inviteLink(hostId); Util.copyWithFeedback($('#copyInvite'), url, () => prompt('請手動複製邀請連結：', url)); };
         if (P2PRoom.roomFromUrl()) $('#joinId').value = P2PRoom.roomFromUrl();
     </script>

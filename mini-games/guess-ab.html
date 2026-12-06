@@ -10,7 +10,7 @@
     <meta property="og:description" content="猜密碼、看 A 和 B 提示；單機、對電腦或連線互猜。" />
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/mini-games/guess-ab.html" />
-    <meta name="st-keys" content="ab_best_*">
+    <meta name="st-keys" content="ab_best_*,st_nick">
     <title>1A2B 猜數字</title>
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
@@ -41,6 +41,8 @@
         </ul>
         <h3>小提醒</h3>
         <ul>
+        <li>連線暱稱會記在這台裝置（st_nick，只存一個、不會變多）；想清掉就把暱稱欄清空，再按「建立房間」或「加入」。</li>
+        <li>連線加入後重新整理頁面，會自動回到原房間；按「離開」、被拒絕或被房主移出時就不再自動加入。</li>
         <li>每個「位數 + 是否重複」設定各記一筆最少步數，存在這台裝置，最多只有 6 筆；可按頁面下方「清除最佳紀錄」刪除（無法復原；頁面會重新載入，進行中的這一局會結束）。</li>
         <li>最佳紀錄資料損壞時載入會忽略。電腦與連線的對局都不儲存。</li>
         <li>密碼可以 0 開頭，例如 0123。</li>
@@ -107,6 +109,7 @@
     </div>
     <script src="../shared/js/util.js"></script>
     <script src="../shared/js/p2p-room.js"></script>
+    <script>P2PRoom.enhance({ resume: true });</script>
     <script>
         const { rnd, shuffle, sha256, randomHex } = Util;
         // --- pure ---
@@ -227,6 +230,7 @@
         const H = { phase: 'lobby', len: 4, dup: false, secrets: [null, null], salts: [], commits: [], turn: 0, hist: [], winner: -1, why: '', wins: [0, 0], graceT: 0 };
         const netMsg = (t) => { $('#netMsg').textContent = t; };
         const enableNet = (on) => ['#hostBtn', '#joinBtn', '#joinId', '#nick'].forEach(s => { $(s).disabled = !on; });
+        const backToMenu = (msg) => { if (room) { room.destroy(); room = null; } V = null; isHost = false; mySecret = ''; verified = ''; $('#netGame').hidden = true; $('#netMenu').hidden = false; enableNet(true); netMsg(msg); };
         const act = () => [0, 1].map(i => !!(room.players[i] && room.players[i].connected));
         function pub() {
             return {
@@ -301,7 +305,7 @@
                     if (d.t === 'STATE' && validNetState(d.s)) { V = d.s; renderNet(); } else if (d.t === 'ERR' && typeof d.m === 'string') $('#stNet').textContent = d.m.slice(0, 40);
                 },
                 onRejected(reason) { netMsg(reason); enableNet(true); room = null; },
-                onClose() { if (V) { alert('房主已離開，遊戲結束'); location.reload(); } },
+                onClose() { if (V) backToMenu('房主已離開，可重新加入或改玩單機'); },
                 onError: onNetError,
             });
         }
@@ -372,7 +376,7 @@
         $('#setBtn').onclick = sendSecret; $('#sNet').onkeydown = (e) => { if (e.key === 'Enter') sendSecret(); };
         $('#goNet').onclick = sendGuess; $('#gNet').onkeydown = (e) => { if (e.key === 'Enter') sendGuess(); };
         $('#again').onclick = () => { room.keepSlots = false; room.prune(); H.phase = 'lobby'; H.hist = []; H.winner = -1; H.secrets = [null, null]; H.commits = []; push(); };
-        $('#leave').onclick = () => location.reload();
+        $('#leave').onclick = () => { if (V && ['set', 'play'].includes(V.phase) && !confirm('離開會結束這一局，確定要離開？')) return; location.reload(); };
         $('#copyInvite').onclick = () => { const url = P2PRoom.inviteLink(hostId); Util.copyWithFeedback($('#copyInvite'), url, () => prompt('請手動複製邀請連結：', url)); };
         $('#clearBest').onclick = () => {
             if (!confirm('清除所有 1A2B 最佳紀錄？無法復原。頁面會重新載入，進行中的這一局會結束。')) return;

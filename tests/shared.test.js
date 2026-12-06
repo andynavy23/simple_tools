@@ -366,6 +366,21 @@ const ok = (name) => console.log('ok  ' + name);
         assert.deepEqual(said, [['冷卻好了', 'zh-TW', 1.2], ['hi', 'en-US', 1]]);
         delete global.AudioContext; delete global.speechSynthesis; delete global.SpeechSynthesisUtterance;
         ok('util: rnd / shuffle / copyText / store / esc / day / statRow / tone / beep / speak');
+        {   // iOS 提示音解鎖：第一次 pointerdown 後共用 AudioContext 建好並 running；pop 會加上 st-pop
+            const vm = require('vm'), fs = require('fs'), hs = {};
+            const box = { classes: new Set(), classList: null, offsetWidth: 0 };
+            box.classList = { remove: (c) => box.classes.delete(c), add: (c) => box.classes.add(c) };
+            const sb = { document: { addEventListener: (e, f) => { (hs[e] = hs[e] || []).push(f); }, removeEventListener: (e, f) => { hs[e] = (hs[e] || []).filter(x => x !== f); } }, crypto: require('crypto').webcrypto, console, module: { exports: {} } };
+            sb.AudioContext = class { constructor() { this.state = 'suspended'; this.destination = {}; } resume() { this.state = 'running'; } createBuffer() { return {}; } createBufferSource() { return { connect() { }, start() { } }; } };
+            sb.window = sb; vm.createContext(sb); vm.runInContext(fs.readFileSync(path.join(__dirname, '../shared/js/util.js'), 'utf8'), sb);
+            const U = sb.module.exports;
+            assert.equal(U.audio(), null, '手勢前不建 AudioContext');
+            hs.pointerdown[0]({});
+            assert.equal(U.audio().state, 'running');
+            assert.ok(!hs.pointerdown.length && !hs.touchend.length && !hs.keydown.length, '解鎖是一次性的，三種事件都移除');
+            U.pop(box); assert.ok(box.classes.has('st-pop'));
+            ok('util: pointerdown 解鎖 AudioContext（一次性）+ pop');
+        }
     }
     console.log('ALL OK');
     process.exit(0);

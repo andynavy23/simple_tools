@@ -11,6 +11,7 @@
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/mini-games/ultimate-code.html" />
     <title>終極密碼</title>
+    <meta name="st-keys" content="st_nick">
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
     <template id="help">
@@ -43,6 +44,8 @@
         <div class="eg">密碼是 37，範圍 1～100。甲猜 50 → 範圍變 1～49；乙猜 25 → 變 26～49；甲猜 37 → 猜中，甲輸。<br>「我來猜」玩法：同樣的密碼，猜 50、25、37，三次猜中。</div>
         <h3>小提醒</h3>
         <ul>
+        <li>連線暱稱會記在這台裝置（st_nick，只存一個、不會變多）；想清掉就把暱稱欄清空，再按「建立房間」或「加入」。</li>
+        <li>連線加入後重新整理頁面，會自動回到原房間；按「離開」、被拒絕或被房主移出時就不再自動加入。</li>
         <li>猜的數字必須是目前顯示範圍內的整數。</li>
         <li>密碼在結束前不會顯示，連線時成員也拿不到。</li>
         </ul>
@@ -50,6 +53,7 @@
 
     <script src="../shared/js/util.js"></script>
     <script src="../shared/js/p2p-room.js"></script>
+    <script>P2PRoom.enhance({ resume: true });</script>
     <style>
         .row input {
             flex: 1 1 130px;
@@ -261,6 +265,7 @@
         }
 
         // ---------- 連線 ----------
+        const backToMenu = (msg) => { if (room) { room.destroy(); room = null; } V = null; isHost = false; show('#lobby', false); show('#game', false); show('#menu', true); enableNet(true); netMsg(msg); };
         const onNetError = (err, message) => { if (V || isHost) return; netMsg(message); enableNet(true); if (room) { room.destroy(); room = null; } };
 
         function hostRoom() {
@@ -297,7 +302,7 @@
                 },
                 onMessage(d) { if (d && d.t === 'STATE' && validState(d.s)) { V = d.s; render(); } },
                 onRejected(reason) { netMsg(reason); enableNet(true); room = null; },
-                onClose() { if (V) { alert('房主已離開，遊戲結束'); location.reload(); } },
+                onClose() { if (V) backToMenu('房主已離開，可重新加入或改玩單機'); },
                 onError: onNetError,
             });
         }
@@ -344,7 +349,7 @@
         $('#guessBtn').onclick = sendGuess;
         $('#guess').onkeydown = (e) => { if (e.key === 'Enter') sendGuess(); };
         $('#again').onclick = () => { if (solo) return startSolo(); room.keepSlots = false; room.prune(); H.phase = 'lobby'; H.log = []; H.loser = -1; push(); };
-        $('#leave').onclick = () => location.reload();
+        $('#leave').onclick = () => { if (V && V.phase === 'play' && !confirm('離開會結束這一局，確定要離開？')) return; location.reload(); };
         $('#copyInvite').onclick = () => { const url = P2PRoom.inviteLink(hostId); Util.copyWithFeedback($('#copyInvite'), url, () => prompt('請手動複製邀請連結：', url)); };
         if (P2PRoom.roomFromUrl()) $('#joinId').value = P2PRoom.roomFromUrl();
     </script>

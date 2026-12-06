@@ -36,6 +36,16 @@ await set('#b', await page.evaluate(() => document.querySelector('#a').value)); 
 // 切回逐行：選項還原
 await page.select('#unit', 'line'); assert.ok(await hidden('#jsonOpts') && !(await page.evaluate(() => document.querySelector('#ws').closest('label').hidden)));
 
+// 載入範例 → 比對有差異標示、出現 diff 按鈕；對調左右；patch 模式範例可直接套用
+await click('#sample'); await click('#go');
+assert.ok(await page.evaluate(() => document.querySelectorAll('#out .ln.add').length > 0 && document.querySelectorAll('#out .ln.del').length > 0));
+assert.ok(!(await hidden('#dCopy')) && !(await hidden('#dSave')));
+const [la, lb] = await page.evaluate(() => [a.value, b.value]); await click('#swap');
+assert.deepEqual(await page.evaluate(() => [a.value, b.value]), [lb, la]);
+await page.select('#unit', 'patch'); await click('#sample'); await click('#go');
+assert.match(await text('#sum'), /全部套用/);
+await page.select('#unit', 'line');
+
 const w = await page.evaluate(() => ({ s: document.scrollingElement.scrollWidth, c: document.scrollingElement.clientWidth }));
 assert.ok(w.s <= w.c, `橫向捲動 ${w.s} > ${w.c}`);
 assert.deepEqual(errors, []);

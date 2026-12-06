@@ -170,7 +170,7 @@
             peer = new Peer({ debug: 1, config: { iceServers: ICE } });
             closeOnLeave(() => peer);
             peer.on('open', (id) => {
-                room.id = id; room.peerId = id;
+                room.id = id; room.peerId = id; hostIdNow = id;
                 players.push({ index: 0, nick: o.nick, peerId: id, connected: true, data: o.data });
                 call(o.onReady, room);
             });
@@ -192,6 +192,13 @@
     // ---------------- 成員 ----------------
     function join(id, opts) {
         const o = { maxNick: 10, timeoutMs: JOIN_TIMEOUT_MS, ...opts };
+        if (resumeOn) {      // 見 enhance({ resume })：記住房間讓重新整理後自動重連
+            const { onJoined, onRejected, onError, onClose } = o;
+            o.onJoined = (r) => { sess.set({ id, nick: o.nick }); try { if (root.location.hash !== '#' + id) root.history.replaceState(null, '', '#' + id); } catch (e) { } call(onJoined, r); };
+            o.onRejected = (...a) => { sess.clear(); call(onRejected, ...a); };
+            o.onError = (...a) => { sess.clear(); call(onError, ...a); };
+            o.onClose = (info) => { if (info && info.kicked) sess.clear(); call(onClose, info); };
+        }
         let peer = null, conn = null, timer = null, destroyed = false, kicked = null;
         const room = {
             id, isHost: false, myIndex: -1, players: [], joined: false, peerId: null,
@@ -247,7 +254,59 @@
         return room;
     }
 
-    const P2PRoom = { host, join, validNick, NICK_RE, roomFromUrl, inviteLink, explain, ICE, loadPeer };      // loadPeer：只需要 PeerJS 本身（例如視訊 / 螢幕分享的 peer.call）時用
+    // ---------------- 連線頁共用：暱稱記住 / 邀請落地 / 系統分享 / 訪客自動重連 ----------------
+    // 頁面載入時呼叫一次 P2PRoom.enhance({ resume: true })；靠固定 id：#nick #joinId #host|#hostBtn #join|#joinBtn #copy|#copyInvite #leave|#lobbyLeave。
+    // 暱稱記在 localStorage st_nick（只存有效暱稱、不會成長；欄位清空後按連線鈕即移除）；頁面要在 st-keys 宣告 st_nick。
+    // resume:true 的頁面：成員加入成功後把 {id, nick} 存 sessionStorage，重新整理（網址房號相符）時自動按「加入」；離開 / 被拒 / 被踢 / 錯誤時清除。
+    const NICK_KEY = 'st_nick', CONN_KEY = 'p2p_conn';
+    let resumeOn = false, hostIdNow = '';
+    const nickStore = () => root.Util && root.Util.store;
+    const savedNick = () => { const s = nickStore(), n = s ? s.get(NICK_KEY, '') : ''; return validNick(n) ? n : ''; };
+    function rememberNick(raw) {
+        const s = nickStore(), n = String(raw || '').trim();
+        if (!s) return;
+        if (!n) s.remove(NICK_KEY); else if (validNick(n) && n !== savedNick()) s.set(NICK_KEY, n);
+    }
+    const sess = {
+        get() { try { const c = JSON.parse(root.sessionStorage.getItem(CONN_KEY)); return c && typeof c.id === 'string' && validNick(c.nick) ? c : null; } catch (e) { return null; } },
+        set(c) { try { root.sessionStorage.setItem(CONN_KEY, JSON.stringify(c)); } catch (e) { } },
+        clear() { try { root.sessionStorage.removeItem(CONN_KEY); } catch (e) { } },
+    };
+
+    function enhance(opts = {}) {
+        if (typeof document === 'undefined') return;
+        const run = () => {
+            const $ = (...ids) => { for (const i of ids) { const el = document.getElementById(i); if (el) return el; } return null; };
+            const nickEl = $('nick', 'nick-input'), idEl = $('joinId'), hostBtn = $('host', 'hostBtn'), joinBtn = $('join', 'joinBtn'), copyBtn = $('copy', 'copyInvite', 'btn-copy');
+            if (nickEl) {
+                if (!nickEl.value) nickEl.value = savedNick();
+                [hostBtn, joinBtn].forEach(b => b && b.addEventListener('click', () => rememberNick(nickEl.value), true));
+            }
+            ['leave', 'lobbyLeave', 'btn-leave'].forEach(i => { const b = $(i); if (b) b.addEventListener('click', sess.clear, true); });
+            const rid = roomFromUrl();
+            const c = opts.resume && sess.get();
+            if (c && c.id === rid && nickEl && idEl && joinBtn) { resumeOn = true; nickEl.value = c.nick; idEl.value = c.id; joinBtn.click(); }
+            else if (rid && nickEl && nickEl.offsetParent) {      // 邀請連結落地：提示並把暱稱欄帶進視窗
+                const row = nickEl.closest('.row') || nickEl, tip = document.createElement('p');
+                tip.className = 'note'; tip.style.fontWeight = '700'; tip.textContent = '朋友邀你加入房間：輸入暱稱後按「加入」';
+                row.before(tip);
+                nickEl.focus({ preventScroll: true });
+                tip.scrollIntoView({ block: 'start' });
+            }
+            if (opts.resume) resumeOn = true;
+            if (copyBtn && root.navigator && typeof root.navigator.share === 'function') {
+                const b = document.createElement('button');
+                const sync = () => { b.className = copyBtn.className.replace(/hidden/, '').trim(); b.hidden = copyBtn.hidden || copyBtn.classList.contains('hidden'); };
+                b.textContent = '分享'; sync();
+                b.onclick = () => { if (hostIdNow) root.navigator.share({ title: opts.title || '來玩' + document.title.split(' - ').pop().trim(), url: inviteLink(hostIdNow) }).catch(() => { }); };
+                copyBtn.after(b);
+                new MutationObserver(sync).observe(copyBtn, { attributes: true, attributeFilter: ['hidden', 'class'] });
+            }
+        };
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
+    }
+
+    const P2PRoom = { host, join, validNick, NICK_RE, roomFromUrl, inviteLink, explain, ICE, loadPeer, enhance, savedNick, rememberNick, resumeConn: () => sess.get() };      // loadPeer：只需要 PeerJS 本身（例如視訊 / 螢幕分享的 peer.call）時用
     if (typeof module !== 'undefined' && module.exports) module.exports = P2PRoom;
     else root.P2PRoom = P2PRoom;
 })(typeof window !== 'undefined' ? window : globalThis);

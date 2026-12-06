@@ -144,6 +144,7 @@
                 <div class="note" style="margin-top:0">總額</div>
                 <div class="big" id="total">0</div>
                 <p class="note" id="pieces"></p>
+                <button class="sm" id="copyRes" disabled>複製結果</button>
             </div>
             <div class="card" id="conCard">
                 <h2>換整建議</h2>
@@ -188,6 +189,7 @@
         <ol>
             <li>選「幣別」。新臺幣可勾選顯示 2000 元與 20 元紀念鈔。</li>
             <li>「點算張數」：在每個面額輸入張數（數字鍵盤），下方即時顯示小計、總額與「換整建議」。</li>
+            <li>「複製結果」把各面額張數與小計（零張的面額略過）和總額貼成文字，可直接傳給別人對帳；沒有任何張數時按鈕停用。</li>
             <li>「大額換小額」：選一種面額，看用更小的面額怎麼換最少張。</li>
             <li>「找零」：輸入應付與實付，立即顯示找零金額與最少張數組合。可按快捷鈕帶入常見的實付金額。</li>
         </ol>
@@ -293,6 +295,18 @@
             for (const v of values) { const x = Math.ceil(due / v) * v; if (x >= due && x <= MAX_MINOR) set.add(x); }
             return [...set].sort((a, b) => a - b).slice(0, 4);
         }
+        // 複製用文字：每個面額一行「面額 × 張數 = 小計」（零張略過，面額由大到小）+ 總額行；沒有任何張數回傳空字串
+        function countText(counts, cur, values) {
+            const lines = [], c = {};
+            for (const v of values.slice().sort((a, b) => b - a)) {
+                const n = counts && counts[v];
+                if (!Number.isInteger(n) || n <= 0) continue;
+                c[v] = n; lines.push(`${denomLabel(v, cur)} × ${n} = ${fmtMoney(v * n, cur)}`);
+            }
+            if (!lines.length) return '';
+            const t = total(c);
+            return [`${CURRENCIES[cur].name} 現金點算`, ...lines, `總額 ${fmtMoney(t.sum, cur)}（共 ${t.pieces} 張（枚））`].join('\n');
+        }
         // --- /pure ---
 
         const $ = (s) => document.querySelector(s);
@@ -323,6 +337,7 @@
             const vs = vals(), c = {}; vs.forEach(v => { if (counts[v]) c[v] = counts[v]; });
             for (const v of vs) { const s = $('#s_' + v); if (s) s.textContent = c[v] ? fmtMoney(v * c[v], cur) : ''; }
             const t = total(c); $('#total').textContent = fmtMoney(t.sum, cur); $('#pieces').textContent = t.pieces ? `共 ${t.pieces} 張（枚）` : '輸入張數後會顯示總額';
+            const ct = countText(c, cur, vs); $('#copyRes').disabled = !ct; $('#copyRes').onclick = (e) => Util.copyWithFeedback(e.target, ct);
             const r = consolidate(c, vs), box = $('#con'); box.replaceChildren();
             if (!t.sum) box.append(el('p', { className: 'note', textContent: '—' }));
             else if (!r.moves.length) box.append(el('p', { className: 'ok', textContent: '已經是最少張數了。' }));

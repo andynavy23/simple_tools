@@ -266,9 +266,11 @@
             <p class="small" id="usage"></p>
             <div class="row">
                 <button class="sm" id="exportCsv">匯出 CSV</button>
+                <button class="sm" id="importCsv">匯入 CSV</button><input type="file" id="impFile" accept=".csv,text/csv,text/plain" hidden aria-label="選擇要匯入的 CSV">
                 <button class="sm" id="pruneYear">刪除一年前的紀錄</button>
                 <button class="sm" id="clearLogs">清除全部紀錄</button>
             </div>
+            <div id="impBox" hidden style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"></div>
         </div>
     </div>
 
@@ -295,6 +297,7 @@
         <div class="eg">專案「網站改版」時薪 500，補登 09:00–11:30 → 這筆是 2:30，金額 1,250 元。</div>
         <h3>小提醒</h3>
         <ul>
+        <li>「匯入 CSV」讀本頁匯出的格式（專案、日期、開始、結束、備註；時數與金額由起訖重算）。選檔後先預覽：可匯入幾筆、與現有重複（專案 + 起訖 + 備註相同）略過幾筆、被拒絕的列（顯示第幾列與原因，例如結束早於開始）、會新建哪些專案（專案名稱對應既有專案，沒有就新建，滿 50 個時該列拒絕）；確認後才寫入，匯入後超過 20000 筆整批拒絕；匯入後可按「復原匯入」移除剛匯入的那批（離開頁面後無法復原）。檔案上限 5 MB。</li>
         <li>「匯出 CSV」可下載全部紀錄（專案、日期、開始、結束、時數、金額、備註）；開頭是 = + - @ 的文字會自動補單引號，避免被試算表當成公式。</li>
         <li>上限：專案 50 個、紀錄 20000 筆。滿了會拒絕新增並提示，不會偷偷刪舊資料。</li>
         <li>刪除專案時會問你要把該專案的紀錄一併刪除，或保留（保留的紀錄會顯示為「已刪除的專案」）。</li>
@@ -438,6 +441,53 @@
                 return [csvGuard(p ? p.name : '（已刪除的專案）'), dateStr(l.s), timeStr(l.s), (dateStr(l.e) === dateStr(l.s) ? '' : dateStr(l.e) + ' ') + timeStr(l.e), h.toFixed(2), p && p.rate ? money(l.e - l.s, p.rate).toFixed(2) : '', csvGuard(l.note)];
             });
             return csvStringify(['專案', '日期', '開始', '結束', '時數', '金額', '備註'], rows);
+        }
+        // CSV 匯入：讀本頁匯出格式（專案,日期,開始,結束,時數,金額,備註；結束跨日時是「YYYY-MM-DD HH:MM」）。時數與金額欄忽略（由起訖算）
+        // 專案名對應既有專案，沒有就新建（受 PROJ_MAX 上限，滿了該列拒絕）；起訖顛倒的列拒絕；與現有紀錄「專案 + 起訖分鐘 + 備註」相同的算重複略過
+        // 回傳 { err } 或 { add, newProjects, dup, bad: [{ row, reason }], total }；匯入後超過 LOG_MAX 整批拒絕。純函式，不改動傳入的陣列
+        function importLogs(text, logs, projects) {
+            let rows;
+            try { rows = Util.parseCSV(text); } catch (e) { return { err: 'CSV 格式有問題：' + e.message }; }
+            if (rows.length < 2) return { err: '沒有資料列（第一列要是標題）' };
+            if (rows.length > TT.LOG_MAX + 1) return { err: `一次最多匯入 ${TT.LOG_MAX} 列` };
+            const head = rows[0].map(h => String(h).trim()), col = Object.fromEntries(['專案', '日期', '開始', '結束', '備註'].map(k => [k, head.indexOf(k)]));
+            if (col['專案'] < 0 || col['日期'] < 0 || col['開始'] < 0 || col['結束'] < 0) return { err: '找不到「專案、日期、開始、結束」欄，請用本頁匯出的格式（目前：' + head.slice(0, 8).join('、') + '）' };
+            const unguard = (s) => String(s ?? '').trim().replace(/^'(?=[=+\-@\t\r])/, '');
+            const byName = new Map(projects.map(p => [p.name, p.id])), idName = new Map(projects.map(p => [p.id, p.name]));
+            const keyOf = (name, s, e, note) => [name, Math.floor(s / 60000), Math.floor(e / 60000), note].join('|');
+            const seen = new Map();
+            for (const l of logs) { const k = keyOf(idName.get(l.p) ?? '', l.s, l.e, l.note); seen.set(k, (seen.get(k) || 0) + 1); }
+            const mkTime = (d, t) => {
+                const dm = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(d), tm = /^(\d{1,2}):(\d{2})$/.exec(t);
+                if (!dm || !tm) return NaN;
+                const [y, mo, da] = dm.slice(1).map(Number), h = +tm[1], mi = +tm[2], chk = new Date(y, mo - 1, da);
+                if (chk.getMonth() !== mo - 1 || chk.getDate() !== da || y < 2000 || h > 23 || mi > 59) return NaN;
+                return new Date(y, mo - 1, da, h, mi).getTime();
+            };
+            const add = [], newProjects = [], bad = []; let dup = 0;
+            for (let i = 1; i < rows.length; i++) {
+                const r = rows[i], c = (k) => (col[k] >= 0 && r[col[k]] !== undefined ? String(r[col[k]]).trim() : '');
+                if (r.every(x => String(x).trim() === '')) continue;
+                const name = unguard(c('專案')).slice(0, TT.NAME_MAX);
+                if (!name) { bad.push({ row: i + 1, reason: '專案名稱是空的' }); continue; }
+                const s = mkTime(c('日期'), c('開始'));
+                if (Number.isNaN(s)) { bad.push({ row: i + 1, reason: '日期或開始時間格式不對（日期 YYYY-MM-DD、時間 HH:MM）' }); continue; }
+                const em = /^(?:(\d{4}-\d{1,2}-\d{1,2})\s+)?(\d{1,2}:\d{2})$/.exec(c('結束'));
+                const e = em ? mkTime(em[1] || c('日期'), em[2]) : NaN;
+                if (Number.isNaN(e)) { bad.push({ row: i + 1, reason: '結束時間格式不對（HH:MM，跨日用 YYYY-MM-DD HH:MM）' }); continue; }
+                if (!(e > s)) { bad.push({ row: i + 1, reason: '結束時間要晚於開始時間' }); continue; }
+                if (!isTs(s) || !isTs(e)) { bad.push({ row: i + 1, reason: '時間超出範圍' }); continue; }
+                const note = unguard(c('備註')).slice(0, TT.NOTE_MAX), k = keyOf(name, s, e, note), left = seen.get(k) || 0;
+                if (left > 0) { seen.set(k, left - 1); dup++; continue; }
+                let pid = byName.get(name);
+                if (!pid) {
+                    if (projects.length + newProjects.length >= TT.PROJ_MAX) { bad.push({ row: i + 1, reason: `專案「${name}」是新的，但專案已達 ${TT.PROJ_MAX} 個上限` }); continue; }
+                    pid = uid() + newProjects.length.toString(36); newProjects.push({ id: pid, name, color: '#4f8cff', rate: 0, study: false, goal: 0 }); byName.set(name, pid);
+                }
+                add.push({ id: uid() + add.length.toString(36), p: pid, s, e, note });
+            }
+            if (logs.length + add.length > TT.LOG_MAX) return { err: `匯入後會超過 ${TT.LOG_MAX} 筆上限（現有 ${logs.length}、要新增 ${add.length}），整批拒絕；請先匯出並刪除舊紀錄` };
+            return { add, newProjects, dup, bad, total: logs.length + add.length };
         }
 
         // 上下班工時（鍵 tt_workdays = { std: 標準日工時（小時）, days: [{ date, in, out, lunch }] }，以日期為鍵）
@@ -657,6 +707,37 @@
             if (!logs.length) { say('沒有紀錄可匯出'); return; }
             Util.download(new Blob(['﻿' + toCsv(logs, projects)], { type: 'text/csv;charset=utf-8' }), `工時紀錄_${dateStr(NOW())}.csv`);
         };
+        // CSV 匯入：先預覽、確認後才寫入；匯入後可「復原匯入」（移除這批紀錄與這次新建、已無紀錄的專案；離開頁面後無法復原）
+        $('#importCsv').onclick = () => $('#impFile').click();
+        $('#impFile').onchange = async () => {
+            const f = $('#impFile').files[0]; $('#impFile').value = '';
+            if (!f) return;
+            if (f.size > 5e6) { say('檔案太大（上限 5 MB）'); return; }
+            showImport(importLogs(await f.text(), logs, projects));
+        };
+        function showImport(r) {
+            const box = $('#impBox'), p = (t, c) => Object.assign(document.createElement('p'), { className: c || 'small', textContent: t });
+            const btn = (t, fn, cls) => Object.assign(document.createElement('button'), { className: 'sm ' + (cls || ''), textContent: t, onclick: fn });
+            box.hidden = false; box.replaceChildren();
+            const close = btn('關閉', () => { box.hidden = true; box.replaceChildren(); });
+            if (r.err) { box.append(p(r.err), close); return; }
+            box.append(p(`預覽：可匯入 ${r.add.length} 筆、與現有重複略過 ${r.dup} 筆、被拒絕 ${r.bad.length} 列。匯入後共 ${r.total} 筆。` + (r.newProjects.length ? `會新建專案：${r.newProjects.map(x => x.name).join('、')}。` : '')));
+            r.bad.slice(0, 10).forEach(b => box.append(p(`第 ${b.row} 列：${b.reason}`)));
+            if (r.bad.length > 10) box.append(p(`…還有 ${r.bad.length - 10} 列被拒絕`));
+            const ok = btn('確認匯入', () => {
+                if (!confirm(`匯入 ${r.add.length} 筆工時紀錄${r.newProjects.length ? `（並新建 ${r.newProjects.length} 個專案）` : ''}？匯入後可按「復原匯入」，離開頁面後無法復原。`)) return;
+                projects = [...projects, ...r.newProjects]; logs = [...logs, ...r.add]; saveP(); saveL(); renderAll();
+                const ids = new Set(r.add.map(l => l.id)), pids = new Set(r.newProjects.map(x => x.id));
+                box.replaceChildren(p(`已匯入 ${r.add.length} 筆。`), btn('復原匯入', () => {
+                    if (!confirm(`移除剛剛匯入的 ${ids.size} 筆紀錄？（其他紀錄不受影響）`)) return;
+                    logs = logs.filter(l => !ids.has(l.id));
+                    projects = projects.filter(x => !pids.has(x.id) || logs.some(l => l.p === x.id) || (active && active.p === x.id));
+                    saveP(); saveL(); renderAll(); box.hidden = true; box.replaceChildren();
+                }), close);
+            }, 'primary');
+            ok.disabled = !r.add.length;
+            box.append(ok, btn('取消', close.onclick));
+        }
         $('#pruneYear').onclick = () => {
             const cutoff = addDays(dayStart(NOW()), -365), n = logs.filter(l => l.e < cutoff).length;
             if (!n) { say('沒有一年前的紀錄'); return; }

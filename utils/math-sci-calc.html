@@ -550,7 +550,9 @@ x - y = 1</textarea>
         <div class="eg">數論：輸入 <b>48 180</b> 得 gcd = 12、lcm = 720。<br>排列組合：n = 52、k = 5 得 C = <b>2598960</b>。<br>矩陣：A = [2 1; 1 3] 的行列式為 <b>5</b>、反矩陣為 [3/5 −1/5; −1/5 2/5]。<br>方程式：x² + 2x + 5 = 0 得 <b>−1 ± 2i</b>。<br>化學：<b>Fe + O2 -> Fe2O3</b> 配平為 <b>4 Fe + 3 O2 → 2 Fe2O3</b>。<br>函數圖形：輸入 <b>-2^2</b> 得 −4（次方優先於負號）。</div>
         <h3>小提醒</h3>
         <ul>
+        <li>統計與數論的輸入也吃全形數字、全形逗號 / 空白與全形減號（１ ２ ３ 與 1 2 3 結果相同）。</li>
         <li>只記住上次開的分頁，沒有其他資料；備份（💾）會包含這一項。</li>
+        <li>統計數列用空白 / 換行 / 分號分隔時，1,000 會當成一千；只用逗號分隔（1,000,2）仍是逗號切開。</li>
         <li>函數運算式由本頁自己解析，不執行任何程式碼；只認得白名單函數，其他名稱會報錯。</li>
         <li>分子量用 IUPAC 簡約原子量（O = 15.999、S = 32.06 等），和不同教科書差約 0.01 屬正常，例如 CuSO₄·5H₂O 為 249.68。</li>
         <li>矩陣、二次方程式、聯立方程組用分數精確運算；多項式根與數值解是近似值，僅供參考，作業或工程用途請自行再驗證。輸入有上限（矩陣 8×8、多項式 10 次、方程組 4 元），超過會提示。</li>
@@ -581,13 +583,13 @@ x - y = 1</textarea>
         }
         // 數字欄位：空白 → null；不合法 → NaN
         function parseNum(s) {
-            const t = String(s).trim().replace('−', '-');
+            const t = String(s).normalize('NFKC').trim().replace(/−/g, '-');
             if (t === '') return null;
             return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t) ? Number(t) : NaN;
         }
 
         // ===== 數論（BigInt） =====
-        const big = (s) => { s = String(s).trim().replace(/[_,]/g, ''); return /^[+-]?\d{1,40}$/.test(s) ? BigInt(s) : null; };
+        const big = (s) => { s = String(s).normalize('NFKC').trim().replace(/[_,]/g, ''); return /^[+-]?\d{1,40}$/.test(s) ? BigInt(s) : null; };
         const babs = (a) => (a < 0n ? -a : a);
         function gcd(a, b) { a = babs(a); b = babs(b); while (b) [a, b] = [b, a % b]; return a; }
         const lcm = (a, b) => (a === 0n || b === 0n ? 0n : babs(a / gcd(a, b) * b));
@@ -664,7 +666,9 @@ x - y = 1</textarea>
 
         // ===== 統計 =====
         function parseNums(t) {
-            const parts = String(t).split(/[\s,;，、]+/).filter(Boolean);
+            // 有空白 / 分號分隔時，「1,000」視為一個數字（只有單一項或純逗號分隔時照舊切開）
+            const w = String(t).normalize('NFKC').split(/[\s;]+/).filter(Boolean);
+            const parts = w.flatMap(s => w.length > 1 && /^[-+]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) ? [s.replace(/,/g, '')] : s.split(/[,，、]+/).filter(Boolean));
             if (!parts.length) return { error: '請輸入數列' };
             if (parts.length > 10000) return { error: '最多 10000 個數' };
             const xs = [];

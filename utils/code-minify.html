@@ -25,7 +25,8 @@
         textarea.code { min-height: 200px; font-family: ui-monospace, Menlo, Consolas, monospace; white-space: pre; overflow: auto; resize: vertical; width: 100%; tab-size: 2; }
         #stat { font-weight: 700; font-variant-numeric: tabular-nums; margin: 10px 0 0; }
         #ver { margin: 6px 0 0; }
-        #ver.bad, #err { color: var(--bad); }
+        #ver.bad, #ver.warn, #err { color: var(--bad); }
+        #ver.warn { font-weight: 600; }
         #ver.ok { color: var(--ok); }
         #err { margin: 8px 0 0; }
         .svgPrev { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
@@ -529,9 +530,9 @@ a{color:red}.box>p{margin:0 auto;width:calc(100% - 10px)}
                 if (lang === 'scss') { const a = declBag(before), b = declBag(after), same = a.join('\n') === b.join('\n'); return { ok: same, msg: `宣告數 ${a.length}→${b.length}，` + (same ? '宣告內容一致' : '宣告內容不一致') }; }
                 if (lang === 'js') {
                     const cb = compiles(before), ca = compiles(after), same = jsSig(before) === jsSig(after);
-                    const parts = [cb ? '編譯：原始 OK' : '編譯：原始無法編譯（可能是 ES module 或語法錯誤，只比對 token）', ca ? '結果 OK' : '結果無法編譯', same ? 'token 序列一致' : 'token 序列不同'];
-                    return { ok: same && ca === cb, msg: parts.join('；') };
-                }
+                    if (!cb) return { ok: same && !ca, warn: true, msg: '原始碼可能有語法錯誤（或是 ES module），只做了文字層級壓縮，未驗證可執行' + (same ? '' : '；token 序列也不同') };
+                    const parts = ['編譯：原始 OK', ca ? '結果 OK' : '結果無法編譯', same ? 'token 序列一致' : 'token 序列不同'];
+                    return { ok: same && ca, msg: parts.join('；') };                }
                 if (lang === 'css') {
                     const a = cssStats(before), b = cssStats(after), same = a.rules === b.rules && a.selectors === b.selectors && a.decls === b.decls;
                     return { ok: same, msg: `規則數 ${a.rules}→${b.rules}、選擇器數 ${a.selectors}→${b.selectors}、宣告數 ${a.decls}→${b.decls}` + (same ? '，一致' : '，不一致') };
@@ -890,7 +891,7 @@ a{color:red}.box>p{margin:0 auto;width:calc(100% - 10px)}
             const a = byteLen(src), b = byteLen(r.out), pc = pctSaved(a, b);
             $('#stat').textContent = `${a.toLocaleString()} B → ${b.toLocaleString()} B（${pc >= 0 ? '縮小 ' + pc : '增加 ' + (-pc)}%）`;
             const v = verify(lang, src, r.out);
-            $('#ver').textContent = (v.ok ? '驗證通過：' : '驗證未通過：') + v.msg; $('#ver').className = v.ok ? 'ok' : 'bad';
+            $('#ver').textContent = (v.warn ? '注意：' : v.ok ? '驗證通過：' : '驗證未通過：') + v.msg; $('#ver').className = v.warn ? 'warn' : v.ok ? 'ok' : 'bad';
         }
         const later = () => { clearTimeout(timer); timer = setTimeout(process, 250); };
         $('#langs').replaceChildren(...LANGS.map(v => { const b = document.createElement('button'); b.className = 'sm'; b.dataset.v = v; b.textContent = LANG_NAMES[v]; b.onclick = () => { lang = v; langTouched = true; renderBtns(); process(); }; return b; }));

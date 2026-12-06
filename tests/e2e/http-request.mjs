@@ -39,6 +39,10 @@ try {
     assert.ok((await text('#bRes')).includes('CORS'));
     await setv('#bUrl', 'ftp://x'); await click('#send');
     assert.ok((await text('#bRes')).includes('http://'));
+    // Ctrl+Enter：在本體框按下 → #send 被點一次
+    await page.evaluate(() => { window.__n = 0; document.querySelector('#send').addEventListener('click', () => window.__n++); document.querySelector('#bBody').focus(); });
+    await page.keyboard.down('Control'); await page.keyboard.press('Enter'); await page.keyboard.up('Control');
+    assert.equal(await page.evaluate(() => window.__n), 1);
     // WebSocket
     await click('#tabs [data-t=c]');
     await setv('#wsUrl', 'ws://127.0.0.1:1/'); await click('#wsGo');

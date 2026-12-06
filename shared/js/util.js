@@ -34,6 +34,22 @@
 
     // 提示音：共用同一個 AudioContext（瀏覽器限制同時數量）；需在使用者操作後才發得出聲音
     let audioCtx = null;
+    // iOS Safari：在使用者手勢之外建立的 AudioContext 會一直 suspended（時間到才第一次發聲的計時器 / 鬧鐘就完全靜音），
+    // 所以第一次點 / 觸碰 / 按鍵時先建好共用 context、resume 並播一個極短的靜音 buffer 解鎖
+    function unlockAudio() {
+        try {
+            const AC = root.AudioContext || root.webkitAudioContext;
+            if (!AC) return;
+            audioCtx = audioCtx || new AC();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const s = audioCtx.createBufferSource(); s.buffer = audioCtx.createBuffer(1, 1, 22050); s.connect(audioCtx.destination); s.start(0);
+        } catch (e) { /* 沒有聲音就算了 */ }
+    }
+    if (root.document) {
+        const EVS = ['pointerdown', 'touchend', 'keydown'];
+        const once = () => { for (const e of EVS) root.document.removeEventListener(e, once, true); unlockAudio(); };
+        for (const e of EVS) root.document.addEventListener(e, once, true);
+    }
     function tone(freq, ms = 200, { vol = 0.15, type = 'sine', delay = 0 } = {}) {
         try {
             const AC = root.AudioContext || root.webkitAudioContext;
@@ -128,7 +144,9 @@
     // 轉成 JSON（物件陣列）：標題重複時後面加 _2、_3；數字與 true/false 轉成對應型別
     function toObjects(header, rows) {
         const seen = {}, keys = header.map((h, i) => { let k = String(h).trim() || `col${i + 1}`; seen[k] = (seen[k] || 0) + 1; return seen[k] > 1 ? `${k}_${seen[k]}` : k; });
-        const conv = (v) => (isNum(v) ? parseFloat(v) : v === 'true' ? true : v === 'false' ? false : v);
+        // 前導 0（007、電話）或超過 15 位的整數（會失去精度）保持字串
+        const numOk = (v) => isNum(v) && /^-?(0(?!\d)|[1-9])/.test(String(v).trim()) && String(v).replace(/\D/g, '').length <= 15;
+        const conv = (v) => (numOk(v) ? parseFloat(v) : v === 'true' ? true : v === 'false' ? false : v);
         return rows.map(r => Object.fromEntries(keys.map((k, i) => [k, conv(r[i] ?? '')])));
     }
 
@@ -254,6 +272,12 @@
         return a;
     }
 
+    // 完成回饋：給元素一次短動效（theme.css 的 .st-pop，scale 1→1.06→1，200ms；系統「減少動態」時近乎無動畫）
+    function pop(el) {
+        if (!el || !el.classList) return;
+        el.classList.remove('st-pop'); void el.offsetWidth; el.classList.add('st-pop');
+    }
+
     // 複製文字，成功回傳 true；失敗（非 https、權限被拒…）回傳 false，由呼叫端決定備案
     async function copyText(text) {
         try {
@@ -270,6 +294,7 @@
         const ok = await copyText(text);
         if (!ok && typeof onFail === 'function') onFail();
         btn.textContent = ok ? '已複製' : '請按 Ctrl+C';
+        if (ok) pop(btn);
         setTimeout(() => { btn.textContent = label; }, 1500);
         return ok;
     }
@@ -295,7 +320,7 @@
         },
     };
 
-    const Util = { rnd, shuffle, copyText, copyWithFeedback, store, esc, day, statRow, tone, beep, speak, parseNames, download, sha256, randomHex, seeded, runChunks, parseCSV, toObjects, isNum, csvStringify, oid, ids };
+    const Util = { pop, audio: () => audioCtx, rnd, shuffle, copyText, copyWithFeedback, store, esc, day, statRow, tone, beep, speak, parseNames, download, sha256, randomHex, seeded, runChunks, parseCSV, toObjects, isNum, csvStringify, oid, ids };
     if (typeof module !== 'undefined' && module.exports) module.exports = Util;
     else root.Util = Util;
 })(typeof window !== 'undefined' ? window : globalThis);

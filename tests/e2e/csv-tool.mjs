@@ -65,6 +65,15 @@ try {
     await (await page.$('#xfile')).uploadFile(bf);
     await page.waitForFunction(() => document.querySelector('#err').textContent.includes('讀取失敗'), { timeout: 5000 });
     assert.equal(await $v('#src'), '名稱,數量\n蘋果 & 梨,12');
+    // Big5 檔：自動改用 Big5 解讀並提示；改選 UTF-8 會變亂碼
+    const b5 = path.join(tmp, 'big5.csv'); fs.writeFileSync(b5, Buffer.from([0xA7, 0x41, 0xA6, 0x6E, 0x2C, 0x31]));
+    await (await page.$('#file')).uploadFile(b5);
+    await page.waitForFunction(() => document.querySelector('#src').value === '你好,1', { timeout: 5000 });
+    assert.match(await text('#encNote'), /Big5/);
+    // 文字欄防公式
+    await setSrc('a,b\n=1+1,-5\n@SUM(A1),x');
+    await page.evaluate(() => { const g = document.querySelector('#guard'); g.checked = true; g.dispatchEvent(new Event('change')); });
+    const g = await text('#out'); assert.ok(g.includes("'=1+1") && g.includes('-5') && !g.includes("'-5") && g.includes("'@SUM(A1)"), g);
     // 空表格：不能匯出
     await setSrc(''); await page.evaluate(() => document.querySelector('#xsave').click());
     assert.match(await text('#err'), /還沒有表格資料/);

@@ -51,6 +51,7 @@
                 <input id="val" type="number" inputmode="decimal" value="1" step="any" aria-label="數值">
                 <select id="from" aria-label="單位"></select>
             </div>
+            <input id="ftin" type="text" autocomplete="off" spellcheck="false" aria-label="英呎吋" placeholder="英呎吋輸入：5'10&quot; 或 5ft10in" hidden style="margin-top:8px;width:100%">
             <select id="ing" aria-label="食材" hidden style="margin-top:8px"></select>
             <p class="note" id="note"></p>
         </div>
@@ -91,6 +92,7 @@
         <li>點上方分類：長度、重量、黃金、面積、體積、速度、壓力、能量、功率、資料量、烹飪、溫度、油耗、匯率、紙張尺寸。壓力（胎壓 bar / psi / kPa）、能量（食物與運動熱量 kcal / kJ）、功率（kW / 馬力）都是一般線性單位。</li>
         <li>紙張尺寸：選紙張（A0–A10、ISO B / 日本 JIS B、C 信封、美規 Letter / Legal、名片、相片、證件照），顯示毫米 / 公分 / 英寸、72–600 DPI 的像素與面積比，可複製。</li>
         <li>黃金：換算錢 / 台兩 / 公克 / 台斤 / 金衡盎司（troy），並可選純度、填純金單價（每錢或每公克）估算價值。</li>
+        <li>長度類別另有「英呎吋輸入」：填 <b>5'10"</b>、<b>5ft10in</b> 或 <b>5 ft 10 in</b> 會換算成公分（5'10" = 177.8 cm），結果多一列「英呎吋」（170 cm = 5 ft 6.9 in）。</li>
         <li>在輸入框填數值，並選右邊的單位。</li>
         <li>下方列出所有單位的結果，你選的單位會以強調色標示。</li>
         <li>烹飪類別要另外選「食材」，體積與重量才會依密度互換。</li>
@@ -220,6 +222,20 @@
             return units.map(u => ({ unit: u, value: base / CATS[cat][u] }));
         }
 
+        // 英呎吋：5'10" / 5′10″ / 5 ft 10 in / 5ft / 5' → 公分；格式不對回傳 null
+        function parseFtIn(src) {
+            const m = /^(\d+(?:\.\d+)?)\s*(?:'|′|ft|feet|foot|呎|英尺)\s*(?:(\d+(?:\.\d+)?)\s*(?:"|″|′′|''|in|inch|inches|吋|英寸)?)?$/i.exec(String(src ?? '').normalize('NFKC').trim());
+            return m ? (+m[1] * 12 + (m[2] ? +m[2] : 0)) * 2.54 : null;
+        }
+        // 公分 → 「5 ft 6.9 in」（吋取小數 1 位；進位到 12 吋時進到下一呎）
+        function ftInStr(cm) {
+            if (!(cm >= 0) || !isFinite(cm)) return '—';
+            const t = cm / 2.54;
+            let ft = Math.floor(t / 12 + 1e-9), inch = Math.round((t - ft * 12) * 10) / 10;
+            if (inch >= 12) { ft++; inch = 0; }
+            return `${ft} ft ${inch} in`;
+        }
+
         function fmt(v) {
             if (!isFinite(v)) return '—';
             const a = Math.abs(v);
@@ -295,12 +311,13 @@
             convertAll(cat, v, from, fx?.rates, $('#ing').value).forEach(({ unit, value }) => {
                 out.append(Util.statRow(cat === '匯率' ? `${unit} ${CURRENCIES[unit]}` : unit, fmt(value), unit === from ? 'me' : ''));
             });
+            if (cat === '長度') out.append(Util.statRow('英呎吋', ftInStr(v * CATS.長度[from] * 100)));
         }
 
         function setCat(c) {
             cat = c;
             document.querySelectorAll('#cats button').forEach(b => b.setAttribute('aria-pressed', b.textContent === c));
-            fillUnits(); $('#ing').hidden = c !== '烹飪'; $('#gold').hidden = c !== '黃金';
+            fillUnits(); $('#ing').hidden = c !== '烹飪'; $('#ftin').hidden = c !== '長度'; $('#gold').hidden = c !== '黃金';
             const pp = c === '紙張尺寸'; $('#paper').hidden = !pp; $('#out').hidden = pp; document.querySelector('.in').hidden = pp;
             if (c === '匯率' && !fx && !fxLoading) {
                 fxLoading = true;
@@ -322,6 +339,11 @@
         $('#ing').onchange = render;
         { let g = '', og; for (const [i, p] of PAPERS.entries()) { if (p.g !== g) { g = p.g; og = document.createElement('optgroup'); og.label = g; $('#pp').append(og); } og.append(new Option(p.name, i)); } $('#pp').value = PAPERS.findIndex(x => x.name === 'A4'); $('#pp').onchange = render; }
         $('#val').oninput = render;
+        $('#ftin').oninput = () => {
+            const t = $('#ftin').value.trim(), cm = parseFtIn(t);
+            if (cm === null) { if (t) { $('#note').textContent = `英呎吋格式例：5'10"、5ft10in、5 ft 10 in`; } return; }
+            $('#val').value = +cm.toFixed(4); $('#from').value = '公分'; render();
+        };
         $('#from').onchange = render;
         setCat('長度');
     </script>

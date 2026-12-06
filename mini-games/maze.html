@@ -235,6 +235,8 @@
         }
         // 效率 = 最短步數 / 實際步數（%，整數）
         const efficiency = (shortSteps, steps) => steps > 0 ? Math.min(100, Math.round(shortSteps / steps * 100)) : 0;
+        // 每幀補間比例：每 16.7ms 走剩餘距離的一半（dt 夾在 0–50ms）
+        const tweenK = (dt) => 1 - Math.pow(.5, Math.min(Math.max(dt, 0), 50) / 16.7);
         // --- /pure ---
 
         const $ = (s) => document.querySelector(s);
@@ -289,11 +291,18 @@
             $('#hint').disabled = true;
         }
 
+        // 補間用時間戳 dt（不依賴螢幕更新率）；同時只跑一條 rAF 迴圈
+        let af = 0, lastT = 0;
         function animate() {
-            const tx = pos % n + .5, ty = Math.floor(pos / n) + .5;
-            if (reduce || Math.abs(tx - vis.x) + Math.abs(ty - vis.y) < .03) { vis = { x: tx, y: ty }; draw(); return; }
-            vis = { x: vis.x + (tx - vis.x) * .5, y: vis.y + (ty - vis.y) * .5 };
-            draw(); requestAnimationFrame(animate);
+            if (reduce) { vis = { x: pos % n + .5, y: Math.floor(pos / n) + .5 }; draw(); return; }
+            if (af) return;
+            lastT = performance.now(); af = requestAnimationFrame(tick);
+        }
+        function tick(t) {
+            const tx = pos % n + .5, ty = Math.floor(pos / n) + .5, k = tweenK(t - lastT); lastT = t;
+            if (Math.abs(tx - vis.x) + Math.abs(ty - vis.y) < .03) { vis = { x: tx, y: ty }; af = 0; draw(); return; }
+            vis = { x: vis.x + (tx - vis.x) * k, y: vis.y + (ty - vis.y) * k };
+            draw(); af = requestAnimationFrame(tick);
         }
 
         function draw() {
@@ -321,6 +330,9 @@
             cv.setAttribute('aria-label', `迷宮 ${n}×${n}，目前在第 ${Math.floor(pos / n) + 1} 列第 ${pos % n + 1} 欄，終點在右下角`);
         }
 
+        // 切走時停表：回來把起點往後推「離開的時間」
+        let hiddenAt = 0;
+        document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt) { if (start && !won) start += Date.now() - hiddenAt; hiddenAt = 0; } });
         // 方向鍵按鈕：按下就走一步，按住連續走；鍵盤啟動按鈕（click 的 detail 為 0）也走一步
         let rep1 = 0, rep2 = 0;
         const stopRep = () => { clearTimeout(rep1); clearInterval(rep2); };

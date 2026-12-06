@@ -24,6 +24,17 @@ assert.deepEqual(JSON.parse(await out()), JSON.parse(src));
 await run('#flBack', '{"a":1,"a.b":2}'); assert.ok(/衝突/.test(await text('#status')), await text('#status'));
 await run('#flGo', '5'); assert.ok(/根節點/.test(await text('#status')));
 
+// 嘗試修復：單引號 / 尾逗號 → 按鈕 → 輸入被改寫 → 可復原；無法修復則沒有按鈕
+await run('#pretty', "{'a':1,}");
+assert.ok(await page.$('#repair'));
+await click('#repair');
+assert.equal(await page.evaluate(() => document.querySelector('#in').value), '{"a":1}');
+await click('#undoRepair');
+assert.equal(await page.evaluate(() => document.querySelector('#in').value), "{'a':1,}");
+await run('#pretty', '{a:1, // c\n b:[1,2,]}'); await click('#repair'); await click('#pretty');
+assert.ok((await text('#status')).includes('✓'));
+await run('#pretty', '{"a":'); assert.equal(await page.$('#repair'), null);
+
 // XML → JSON
 await run('#xmlToJson', '<?xml version="1.0"?><!-- c --><root xmlns:n="urn:x" id="7"><n:item k="1">a</n:item><n:item k="2"><![CDATA[<b> & c]]></n:item><empty/><t> x </t></root>');
 assert.deepEqual(JSON.parse(await out()), { root: { '@xmlns:n': 'urn:x', '@id': '7', 'n:item': [{ '@k': '1', '#text': 'a' }, { '@k': '2', '#text': '<b> & c' }], empty: null, t: ' x ' } });

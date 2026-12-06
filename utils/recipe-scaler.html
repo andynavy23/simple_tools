@@ -282,9 +282,11 @@
         <h3>小提醒</h3>
         <ul>
         <li>支援的單位：g kg oz lb ml L cup tbsp tsp、公克 公斤 毫升 公升 杯 湯匙（大匙、匙）茶匙（小匙）、顆 個 片 隻 條 粒 根 塊 瓣 張 滴 罐 把 包。1 杯 = 250 ml、1 湯匙 = 15 ml、1 茶匙 = 5 ml。</li>
+        <li>括號內的第二個量（1 cup (240 ml)）會一起縮放；「1杯半」視為 1.5 杯。</li>
         <li>杯匙會進位到常見的分數（1/8、1/4、1/3、1/2、2/3、3/4），例如 0.33 杯 → 1/3 杯；公克與毫升會依大小進位。</li>
         <li>顆、個、片等計數單位不會拆成小數：接近整數就取整數（3.97 顆 → 4 顆），不然會進位並在該行下方提示實際數字，請自行取捨。</li>
-        <li>沒有數量（如「鹽 適量」）、溫度與時間（180°C、烤 25 分鐘）的行會原樣保留並標示「無法解析・原樣保留」。</li>
+        <li>沒有數量（如「鹽 適量」）、溫度與時間（180°C、烤 25 分鐘）的行會原樣保留並標示「未縮放・無法解析、原樣保留」。</li>
+        <li>中文數量也認得：一杯、兩顆、半杯、三分之一杯、十五克…（緊接單位、百以上不處理）；縮放後換成阿拉伯數字（一杯 ×2 = 2杯）。</li>
         <li>重量與體積不會互相換算（不知道食材密度），「常用」只轉換體積單位。</li>
         <li>食譜最多存 100 份，每份食材 ≤ 3000 字；超過會提示並拒絕儲存。每份可單獨刪除，也可「清除全部食譜」（無法復原；標籤與成本會一併刪除）。載入時壞掉的資料會自動略過。</li>
         </ul>
@@ -336,6 +338,23 @@
             return /^(\d+(\.\d+)?|\.\d+)$/.test(s) ? parseFloat(s) : NaN;
         }
 
+        // 中文數字量（先不處理百以上）：半、一…九、兩、十、十X、X十、X十Y；X分之Y（三分之一）。不合法回傳 NaN
+        const CN_D = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+        function cnQty(s) {
+            if (s === '半') return 0.5;
+            const m = /^(?:([一二兩三四五六七八九])?十([一二三四五六七八九])?|([一二兩三四五六七八九]))$/.exec(s);
+            if (!m) return NaN;
+            return m[3] ? CN_D[m[3]] : (m[1] ? CN_D[m[1]] : 1) * 10 + (m[2] ? CN_D[m[2]] : 0);
+        }
+        const CN_N = '[一二兩三四五六七八九十]{1,3}';
+        // 中文數量必須緊接單位（一杯、兩顆、半杯、三分之一杯），避免誤傷「一些」「第一次」
+        const CNQ_RE = () => new RegExp(`(?:(${CN_N})分之(${CN_N})|(半|${CN_N}))\\s*(${UNIT_RE})(?![a-zA-Z])`, 'i');
+        function cnQtyMatch(body) {
+            const m = CNQ_RE().exec(body); if (!m) return null;
+            const v = m[3] !== undefined ? cnQty(m[3]) : cnQty(m[2]) / cnQty(m[1]);
+            return Number.isFinite(v) && v > 0 ? { v, m } : null;
+        }
+
         // 一行食材 → { ok, pre, lo, hi, gap, unit, unitText, post }；原行 = pre + 數量 + gap + unitText + post，縮放時只換數量與單位
         // 找不到數量、或數字其實是溫度 / 時間（180°C、10 分鐘）時 ok = false，呼叫端原樣保留
         function parseLine(line) {
@@ -343,11 +362,19 @@
             const mk = /^\s*(?:[-*•・●]|\d+[.)、）])\s+/.exec(raw), mark = mk ? mk[0] : '', body = raw.slice(mark.length);
             let pick = null, first = null, m; const re = QTY_RE();
             while ((m = re.exec(body))) { if (m[0] === '') { re.lastIndex++; continue; } first = first || m; if (m[4]) { pick = m; break; } }
+            if (!pick || !pick[4]) {   // 沒有「數字 + 單位」時，再找中文數量（一杯、兩顆、半杯）
+                const c = cnQtyMatch(body);
+                if (c) { const unitText = c.m[4], gapM = /\s*$/.exec(c.m[0].slice(0, c.m[0].length - unitText.length))[0], post = body.slice(c.m.index + c.m[0].length), half = c.m[3] !== '半' && post[0] === '半';   // 一杯半
+                    return { ok: true, raw, pre: mark + body.slice(0, c.m.index), lo: c.v + (half ? 0.5 : 0), hi: null, gap: gapM, unit: UNIT_OF[unitText.toLowerCase()], unitText, post: half ? post.slice(1) : post }; }
+            }
             pick = pick || first;
             if (!pick) return { ok: false, raw };
-            const lo = parseNum(pick[1]), hi = pick[2] ? parseNum(pick[2]) : null;
+            let lo = parseNum(pick[1]);
+            const hi = pick[2] ? parseNum(pick[2]) : null;
             if (!(lo >= 0) || (hi !== null && !(hi >= 0))) return { ok: false, raw };
-            const unitText = pick[4] || '', end = pick.index + pick[0].length, post = body.slice(end);
+            const unitText = pick[4] || '', end = pick.index + pick[0].length;
+            let post = body.slice(end);
+            if (unitText && hi === null && post[0] === '半') { lo += 0.5; post = post.slice(1); } // 1杯半 = 1.5 杯
             if (!unitText && /^\s*(?:[°℃℉度]|分鐘|分|秒|小時|min|mins|minutes?|hours?|hr|%|％|cm|公分|吋|人份|份)/i.test(post)) return { ok: false, raw };
             if (!unitText && /\d\s*$/.test(body.slice(0, pick.index))) return { ok: false, raw };
             return { ok: true, raw, pre: mark + body.slice(0, pick.index), lo, hi, gap: pick[3] || '', unit: unitText ? UNIT_OF[unitText.toLowerCase()] : '', unitText, post };
@@ -407,7 +434,9 @@
                 vals.splice(0, vals.length, ...v);
             }
             const qs = vals.map(fmt), q = qs.join(qs.some(x => x.includes(' ')) ? ' – ' : '–');
-            return { text: p.pre + q + (label ? gap + label : '') + p.post, note: notes[0] || '' };
+            // 括號內的第二個量（1 cup (240 ml)）也一起縮放，不留矛盾
+            const post = p.post.replace(/\(([^()]*)\)/g, (m, s) => { const k = parseLine(s); return k.ok && k.unit ? '(' + scaleLine(k, f, mode).text + ')' : m; });
+            return { text: p.pre + q + (label ? gap + label : '') + post, note: notes[0] || '' };
         }
 
         // 縮放倍率：份數 target / orig；任一不是正數回傳 null
@@ -555,7 +584,7 @@
             $('#factorTxt').textContent = `× ${plain(f, 3)}`;
             rows = scaleRecipe(src, f, $('#mode').value);
             const shown = rows.filter(r => !r.blank).length;
-            $('#out').innerHTML = shown ? rows.map(r => r.blank ? '' : `<div class="ln${r.ok ? '' : ' keep'}">${Util.esc(r.text)}${r.ok ? '' : '<span class="tag">無法解析・原樣保留</span>'}${r.note ? `<span class="nt">${Util.esc(r.note)}</span>` : ''}</div>`).join('') : '<p class="muted">輸入食材後，結果會顯示在這裡。</p>';
+            $('#out').innerHTML = shown ? rows.map(r => r.blank ? '' : `<div class="ln${r.ok ? '' : ' keep'}">${Util.esc(r.text)}${r.ok ? '' : '<span class="tag">未縮放・無法解析、原樣保留</span>'}${r.note ? `<span class="nt">${Util.esc(r.note)}</span>` : ''}</div>`).join('') : '<p class="muted">輸入食材後，結果會顯示在這裡。</p>';
             const bad = rows.filter(r => !r.ok && !r.blank).length;
             $('#hint').textContent = (bad ? `有 ${bad} 行沒有數量，沒有縮放。` : '') + (rows.some(r => r.note) ? '　計數單位（顆、個、片…）不會拆成小數，請留意標示。' : '');
         }

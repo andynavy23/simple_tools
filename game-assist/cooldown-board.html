@@ -117,6 +117,7 @@
             <div class="row" style="margin-top:10px">
                 <label><input type="checkbox" id="voice" checked> 冷卻完成時語音提醒</label>
                 <label><input type="checkbox" id="sound" checked> 提示音</label>
+                <label id="awakeL"><input type="checkbox" id="awake" checked> 螢幕保持開啟</label>
                 <button class="sm" id="reset" style="margin-left:auto">全部歸零</button>
             </div>
         </div>
@@ -138,7 +139,8 @@
         <li>技能一用掉，就點那一列（電腦可按列左邊的數字鍵 <kbd>1</kbd>～<kbd>9</kbd>），開始倒數，背景色條會慢慢退掉。</li>
         <li>倒數結束時那一列會亮綠框，顯示「好了」，並依設定語音念出「○○ 好了」或發出提示音。</li>
         <li>勾選或取消「冷卻完成時語音提醒」「提示音」可調整通知方式；「全部歸零」把所有技能恢復成就緒。</li>
-        <li>列右邊的 × 可刪除該技能。</li>
+        <li>列右邊的 × 可刪除該技能，刪除後數秒內可按提示上的「復原」放回原位。</li>
+        <li>「螢幕保持開啟」（預設勾選；瀏覽器不支援時不顯示）：有技能在倒數時，螢幕不會自動鎖屏。</li>
         </ol>
         <h3>範例</h3>
         <div class="eg">新增「大招」、冷卻 120 秒，按「新增」。點這一列 → 顯示 120 → 倒數；2 分鐘後顯示「好了」，並念「大招 好了」。</div>
@@ -147,7 +149,7 @@
         <li>技能清單與提醒設定存在這個瀏覽器，下次開啟還在；倒數狀態不會保存，重新整理後全部回到就緒。</li>
         <li>手機第一次要先點過畫面，瀏覽器才允許發出聲音；靜音模式下可能聽不到。</li>
         <li>倒數中請不要切到別的 App 太久，部分手機會暫停背景網頁。</li>
-            <li>技能最多 30 個，可按每個技能右側的 × 刪除；資料只存在這台裝置。</li>
+            <li>技能最多 30 個，滿了新增會被拒絕並提示；可按每個技能右側的 × 刪除；資料只存在這台裝置。</li>
 </ul>
     </template>
 
@@ -166,8 +168,23 @@
         const $ = (s) => document.querySelector(s);
         let skills = cleanSkills(Util.store.get('cd_skills', [{ name: '範例技能', sec: 30 }])).map(s => ({ ...s, readyAt: 0, announced: true }));
         const opts = Util.store.get('cd_opts', { voice: true, sound: true }) || {};
-        $('#voice').checked = opts.voice; $('#sound').checked = opts.sound;
-        const save = () => { Util.store.set('cd_skills', skills.map(({ name, sec }) => ({ name, sec }))); Util.store.set('cd_opts', { voice: $('#voice').checked, sound: $('#sound').checked }); };
+        $('#voice').checked = opts.voice !== false; $('#sound').checked = opts.sound !== false; $('#awake').checked = opts.awake !== false;
+        const save = () => { Util.store.set('cd_skills', skills.map(({ name, sec }) => ({ name, sec }))); Util.store.set('cd_opts', { voice: $('#voice').checked, sound: $('#sound').checked, awake: $('#awake').checked }); };
+        // 螢幕保持開啟：勾選且有技能倒數中才持有 Wake Lock；分頁隱藏時系統自動釋放，回前景重取；不支援就隱藏選項
+        let wakeLock = null, wakeBusy = false;
+        if (!navigator.wakeLock) $('#awakeL').hidden = true;
+        async function wakeSync() {
+            try {
+                const want = $('#awake').checked && skills.some(s => s.readyAt > Date.now());
+                if (want && !wakeLock && !wakeBusy && navigator.wakeLock && !document.hidden) {
+                    wakeBusy = true;
+                    const l = await navigator.wakeLock.request('screen');
+                    wakeBusy = false;
+                    wakeLock = l; l.addEventListener('release', () => { if (wakeLock === l) wakeLock = null; });
+                } else if (!want && wakeLock) { const l = wakeLock; wakeLock = null; l.release(); }
+            } catch (e) { wakeBusy = false; }
+        }
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeSync(); });
 
         function trigger(i) {
             const s = skills[i]; if (!s) return;
@@ -184,7 +201,11 @@
                 const name = document.createElement('div'); name.className = 'name'; name.textContent = `${s.name}（${s.sec} 秒）`;
                 const t = document.createElement('div'); t.className = 't'; t.textContent = '就緒';
                 const del = document.createElement('button'); del.className = 'del'; del.textContent = '×'; del.setAttribute('aria-label', '刪除 ' + s.name);
-                del.onclick = (e) => { e.stopPropagation(); skills.splice(i, 1); save(); render(); };
+                del.onclick = (e) => {
+                    e.stopPropagation();
+                    const [gone] = skills.splice(i, 1); save(); render();
+                    Chrome.toast(`已刪除「${gone.name}」`, 6000, '', { label: '復原', onClick: () => { if (skills.length >= MAX_SKILLS) return Chrome.toast('已達 30 個上限，無法復原', 3000, 'bad'); skills.splice(Math.min(i, skills.length), 0, gone); save(); render(); } });
+                };
                 el.onclick = () => trigger(i);
                 el.append(fill, key, name, t, del);
                 return el;
@@ -205,6 +226,7 @@
                     if ($('#voice').checked && $('#sound').checked) Util.tone(990, 120, { vol: 0.08 });
                 }
             });
+            wakeSync();
         }, 100);
 
         addEventListener('keydown', (e) => {
@@ -214,14 +236,17 @@
 
         function add() {
             const name = $('#name').value.trim(), sec = parseFloat($('#cd').value);
-            if (!name || !(sec > 0) || skills.length >= MAX_SKILLS) return;
+            const bad = (m, f) => { Chrome.toast(m, 3000, 'bad'); $(f).focus(); };
+            if (!name) return bad('請輸入名稱', '#name');
+            if (!(sec > 0)) return bad('冷卻秒數要大於 0', '#cd');
+            if (skills.length >= MAX_SKILLS) return bad('已達 30 個上限，請先刪除', '#name');
             skills.push({ name, sec, readyAt: 0, announced: true });
             $('#name').value = ''; $('#cd').value = '';
             save(); render();
         }
         $('#add').onclick = add;
         $('#cd').onkeydown = $('#name').onkeydown = (e) => { if (e.key === 'Enter') add(); };
-        $('#voice').onchange = $('#sound').onchange = save;
+        $('#voice').onchange = $('#sound').onchange = $('#awake').onchange = save;
         $('#reset').onclick = () => { skills.forEach(s => { s.readyAt = 0; s.announced = true; }); };
         render();
     </script>

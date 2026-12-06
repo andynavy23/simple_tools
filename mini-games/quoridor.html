@@ -10,7 +10,7 @@
     <meta property="og:description" content="走位或放牆擋路，不能把對手完全封死；單機、同機或連線 2–4 人。" />
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/mini-games/quoridor.html" />
-    <meta name="st-keys" content="quor_opts,quor_stats">
+    <meta name="st-keys" content="quor_opts,quor_stats,st_nick">
     <title>Quoridor 步步為營</title>
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
@@ -42,6 +42,8 @@
         </ul>
         <h3>小提醒</h3>
         <ul>
+        <li>連線暱稱會記在這台裝置（st_nick，只存一個、不會變多）；想清掉就把暱稱欄清空，再按「建立房間」或「加入」。</li>
+        <li>連線加入後重新整理頁面，會自動回到原房間；按「離開」、被拒絕或被房主移出時就不再自動加入。</li>
         <li>會存在這台裝置的只有：設定（<code>quor_opts</code>：模式 / 人數 / 強度 / 時限）與對電腦戰績（<code>quor_stats</code>：4 種「人數 × 強度」各記勝、負、最少步數，最多 4 筆、每個數字上限 99999）。按頁面下方「清除設定與戰績」可刪除（無法復原；頁面會重新載入，進行中的這一局會結束）。</li>
         <li>資料損壞時會忽略並用預設值。同機與連線的對局不會記錄戰績。</li>
         </ul>
@@ -106,6 +108,7 @@
     </div>
     <script src="../shared/js/util.js"></script>
     <script src="../shared/js/p2p-room.js"></script>
+    <script>P2PRoom.enhance({ resume: true });</script>
     <script>
         // --- pure ---
         // 座標 (r,c) 皆 0..8；牆 {o:'h'|'v', r, c}（r,c 0..7）：
@@ -414,6 +417,7 @@
             room.keepSlots = true; H.bots = Array.from({ length: H.np }, (_, i) => i >= n); H.st = initState(H.np); H.cnt = Array(H.np).fill(0); H.phase = 'play'; H.winner = -1; H.why = '';
             lastN = -1; turnStart(); push();
         }
+        const backToMenu = (msg) => { if (room) { room.destroy(); room = null; } V = null; isHost = false; cur = null; $('#netBar').hidden = true; $('#netMenu').hidden = false; paint(); enableNet(true); netMsg(msg); };
         const onNetError = (err, message) => { if (V || isHost) return; netMsg(message); enableNet(true); if (room) { room.destroy(); room = null; } };
         const readNick = () => { const n = $('#nick').value.trim(); if (!P2PRoom.validNick(n)) { netMsg('暱稱請使用 1–10 位中英文或數字'); return null; } return n; };
         function hostRoom() {
@@ -442,7 +446,7 @@
                     if (d.t === 'STATE' && validNetState(d.s)) { V = d.s; V.at = Date.now(); netView(); } else if (d.t === 'ERR' && typeof d.m === 'string' && cur) { cur.msg = d.m.slice(0, 40); paint(); }
                 },
                 onRejected(reason) { netMsg(reason); enableNet(true); room = null; },
-                onClose() { if (V) { alert('房主已離開，遊戲結束'); location.reload(); } },
+                onClose() { if (V) backToMenu('房主已離開，可重新加入或改玩單機'); },
                 onError: onNetError,
             });
         }
@@ -459,7 +463,7 @@
         $('#newBtn').onclick = () => { saveOpts(); localStart(); };
         $('#hostBtn').onclick = hostRoom; $('#joinBtn').onclick = joinRoom; $('#startBtn').onclick = hostStart;
         $('#again').onclick = () => { room.keepSlots = false; room.prune(); Object.assign(H, { phase: 'lobby', st: null, winner: -1, why: '' }); push(); };
-        $('#leave').onclick = () => location.reload();
+        $('#leave').onclick = () => { if (cur && !cur.over && !confirm('離開會結束這一局，確定要離開？')) return; location.reload(); };
         $('#copyInvite').onclick = () => { const url = P2PRoom.inviteLink(hostId); Util.copyWithFeedback($('#copyInvite'), url, () => prompt('請手動複製邀請連結：', url)); };
         $('#clearAll').onclick = () => {
             if (!confirm('清除 Quoridor 的設定與對電腦戰績？無法復原。頁面會重新載入，進行中的這一局會結束。')) return;

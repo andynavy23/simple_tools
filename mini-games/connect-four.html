@@ -11,6 +11,7 @@
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/mini-games/connect-four.html" />
     <title>四子棋</title>
+    <meta name="st-keys" content="st_nick">
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
     <template id="help">
@@ -34,6 +35,8 @@
         <div class="eg">你先手、選「簡單」。連下同一欄三顆紅子，電腦沒擋就再下一顆，直向連四獲勝。想收回一步時按「悔棋」。</div>
         <h3>小提醒</h3>
         <ul>
+        <li>連線暱稱會記在這台裝置（st_nick，只存一個、不會變多）；想清掉就把暱稱欄清空，再按「建立房間」或「加入」。</li>
+        <li>連線加入後重新整理頁面，會自動回到原房間；按「離開」、被拒絕或被房主移出時就不再自動加入。</li>
         <li>簡單難度偶爾會亂下，但明顯的一步勝或必擋不會漏；困難會算比較多步。</li>
         <li>悔棋與提示只在單機和本機雙人出現，連線對戰沒有。</li>
         <li>落子會依重力掉落並輕彈一下，獲勝時四顆子依序亮起（只動畫位移 / 透明度）；電腦會等你的動畫結束才開始思考。系統開啟「減少動態效果」時會自動關閉動畫，切到別的分頁也不會累積。悔棋直接跳回、沒有動畫。</li>
@@ -43,6 +46,7 @@
 
     <script src="../shared/js/util.js"></script>
     <script src="../shared/js/p2p-room.js"></script>
+    <script>P2PRoom.enhance({ resume: true });</script>
     <style>
         :root {
             --wrap-w: 520px;
@@ -433,6 +437,7 @@
         let room = null, myPlayer = 0, names = ['', ''], firstNext = 1, hostId = '', cpuPlayer = 0, cpuLevel = 'normal', cpuTimer = 0, H = [], hint = -1, shown = null, animUntil = 0;
 
         const netMsg = (t) => { $('#netMsg').textContent = t; };
+        const oppHere = () => !!(room && room.players.length >= 2 && room.players[1].connected);
         const enableNet = (on) => ['#local', '#cpu', '#host', '#join', '#joinId', '#nick'].forEach(s => { $(s).disabled = !on; });
 
         // ---------- 畫面 ----------
@@ -461,7 +466,7 @@
             for (let c = 0; c < COLS; c++) {
                 const col = cols[c];
                 col.classList.toggle('hint', c === hint);
-                col.disabled = !!S.winner || S.draw || !myTurn || S.board[0][c] !== 0 || (mode === 'host' && (!room || room.players.length < 2));
+                col.disabled = !!S.winner || S.draw || !myTurn || S.board[0][c] !== 0 || (mode === 'host' && !oppHere());
                 for (let r = 0; r < ROWS; r++) {
                     const v = S.board[r][c], slot = col.children[r];
                     const wasWin = slot.classList.contains('win'), isDrop = plan ? plan.r === r && plan.c === c : v && slot.classList.contains('drop');
@@ -475,10 +480,12 @@
             let text;
             if (S.winner) text = `${dot(S.winner)}${mode === 'local' ? who(S.winner) + '色' : who(S.winner)} 獲勝！`;
             else if (S.draw) text = '平手';
-            else if (mode === 'host' && room && room.players.length < 2) text = '等待玩家加入…';
+            else if (mode === 'host' && room && !oppHere()) text = room.players.length < 2 ? '等待玩家加入…' : '對手斷線，等待回來…（也可放棄等待）';
             else text = mode === 'local' ? `輪到 ${dot(S.turn)}${who(S.turn)}色` : (S.turn === myPlayer ? `${dot(S.turn)}輪到你了` : `${dot(S.turn)}輪到 ${who(S.turn)}`);
             $('#status').innerHTML = text;
-            $('#again').hidden = !((S.winner || S.draw) && (mode === 'local' || mode === 'host' || mode === 'cpu'));
+            const oppOff = mode === 'host' && room && room.players.length >= 2 && !oppHere();
+            $('#again').hidden = !((S.winner || S.draw || oppOff) && (mode === 'local' || mode === 'host' || mode === 'cpu'));
+            $('#again').textContent = oppOff && !S.winner && !S.draw ? '放棄等待，重新開局' : '再來一局';
             $('#copy').hidden = mode !== 'host';
             const solo = mode === 'local' || mode === 'cpu';
             $('#undo').hidden = $('#hint').hidden = !solo;
@@ -528,6 +535,7 @@
             if (!P2PRoom.validNick(n)) { netMsg('暱稱請使用 1–10 位中英文或數字'); return null; }
             return n;
         };
+        const backToMenu = (msg) => { if (room) { room.destroy(); room = null; } clearTimeout(cpuTimer); mode = 'menu'; S = null; show('menu'); enableNet(true); netMsg(msg); };
         const onNetError = (err, message) => { netMsg(message); enableNet(true); if (room) { room.destroy(); room = null; } };
 
         function publish() {
@@ -540,23 +548,19 @@
             if (!nick) return;
             enableNet(false); netMsg('連線中…');
             room = P2PRoom.host({
-                nick, maxPlayers: 2,
+                nick, maxPlayers: 2, keepSlots: true,
                 onReady(r) {
                     mode = 'host'; myPlayer = 1; hostId = r.id; names = [nick, ''];
                     history.replaceState('', document.title, location.pathname + '#' + r.id);
                     S = newGame(1); firstNext = 2;
                     build(); show('game'); render();
                 },
-                onJoin(p) {
+                onJoin(p, info) {
                     names = [nick, p.nick];
-                    S = newGame(1); firstNext = 2;      // 有新對手加入：重新開始
+                    if (!info.rejoined) { S = newGame(1); firstNext = 2; }      // 新對手加入：重新開始；同暱稱回來：沿用原盤面
                     publish();
                 },
-                onLeave() {
-                    names = [nick, ''];
-                    S = newGame(1); firstNext = 2;
-                    publish();
-                },
+                onLeave() { publish(); },      // 對手斷線：保留盤面與座位（render 顯示等待），可按「放棄等待，重新開局」
                 onMessage(p, d) {
                     // 只接受「輪到紅色的人以外」= 成員（黃）的落子
                     if (d && d.type === 'DROP' && Number.isInteger(d.col) && play(S, 2, d.col)) publish();
@@ -580,7 +584,7 @@
                     render();
                 },
                 onRejected(reason) { netMsg(reason); enableNet(true); room = null; },
-                onClose() { if (mode === 'guest') { alert('房主已離開，遊戲結束'); location.reload(); } },
+                onClose() { if (mode === 'guest') backToMenu('房主已離開，可重新加入或改玩單機'); },
                 onError: onNetError,
             });
         }
@@ -604,7 +608,7 @@
         $('#undo').onclick = () => { const s = undoTo(H, mode === 'cpu' ? myPlayer : 0); if (!s) return; clearTimeout(cpuTimer); shown = null; animUntil = 0; S = s; hint = -1; render(); scheduleCpu(); };
         $('#hint').onclick = () => { hint = hintCol(S); render(); };
         $('#copy').onclick = () => { const url = P2PRoom.inviteLink(hostId); Util.copyWithFeedback($('#copy'), url, () => prompt('請手動複製邀請連結：', url)); };
-        $('#leave').onclick = () => location.reload();
+        $('#leave').onclick = () => { if (S && !S.winner && !S.draw && !confirm('離開會結束這一局，確定要離開？')) return; location.reload(); };
 
         if (P2PRoom.roomFromUrl()) $('#joinId').value = P2PRoom.roomFromUrl();
         show('menu');

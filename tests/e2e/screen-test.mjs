@@ -18,6 +18,7 @@ assert.deepEqual(reqs, []);
 // 舊版儲存值仍有效、新值能還原
 for (const [v, shown] of [['mic', 'mic'], ['env', 'env'], ['bogus', 'screen']]) {
     await page.evaluate((x) => localStorage.setItem('screentest_tab', JSON.stringify(x)), v);
+    await page.evaluate(() => sessionStorage.clear());   // 共用的記住分頁存在 sessionStorage，這裡測的是 localStorage 的還原
     await page.reload({ waitUntil: 'load' });
     assert.equal(await page.evaluate(() => document.querySelector('.tabs button[aria-pressed=true]').dataset.t), shown, v);
 }

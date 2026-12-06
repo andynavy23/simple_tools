@@ -74,7 +74,7 @@ for (let i = 0; i < 3; i++) { await $ev(() => document.querySelector(`#qopts but
 s = await store(); assert.deepEqual(s.wrong, {}, '答對後從錯題移除'); await click('#qback');
 // 範圍太小（< 4）會提示而不是壞掉
 let alerted = ''; page.removeAllListeners('dialog'); page.on('dialog', d => { alerted = d.message(); d.accept(); });
-await $ev(() => { const o = document.querySelector('#qcont'); o.innerHTML += '<option value="火星">火星</option>'; o.value = '火星'; }); await click('#qstart'); assert.ok(alerted.includes('太少'), alerted); assert.equal(await vis('#qsetup'), true);
+await $ev(() => { const o = document.querySelector('#qcont'); o.innerHTML += '<option value="火星">火星</option>'; o.value = '火星'; }); await click('#qstart'); alerted = await $ev(() => (document.querySelector('.st-toast') || {}).textContent || ''); assert.ok(alerted.includes('太少'), alerted); assert.equal(await vis('#qsetup'), true);
 await $ev(() => { document.querySelector('#qcont').value = ''; });
 
 // ---- 台灣地理 ----

@@ -150,9 +150,10 @@ const assert = require('assert');
     r = V.twIdCheck('A123456788'); assert.ok(!r.valid && r.reason === 'checksum' && r.expected === 9);
     r = V.twIdCheck('A223456781'); assert.ok(r.valid && r.gender === 'F');
     r = V.twIdCheck('F131104093'); assert.ok(r.valid && r.city === '新北市');
-    for (const bad of ['', 'A12345678', 'A1234567890', '1234567890', 'AA23456789', 'A323456789', 'A023456789', 'A12345678X', 'Ａ123456789', null, undefined, 123, 'A 123456789'])
+    for (const bad of ['', 'A12345678', 'A1234567890', '1234567890', 'AA23456789', 'A323456789', 'A023456789', 'A12345678X', null, undefined, 123])
         assert.equal(V.twIdCheck(bad).valid, false, String(bad));
     assert.equal(V.twIdCheck('A12345678X').reason, 'format');
+    assert.ok(V.twIdCheck('Ａ123456789').valid && V.twIdCheck('A 123456789').valid); // 全形與空白會先正規化（IDEAS 212）
     // 獨立實作（字母轉兩位數字、權重 1,9,8,7,6,5,4,3,2,1,1）交叉驗證
     const L = 'ABCDEFGHJKLMNPQRSTUVXYWZIO', code = (c) => 10 + L.indexOf(c);
     const ref = (id) => { const n = String(code(id[0])), ds = [n[0], n[1], ...[...id.slice(1)].map(c => /\d/.test(c) ? c : String(code(c) % 10))].map(Number); return ds.reduce((s, d, i) => s + d * [1, 9, 8, 7, 6, 5, 4, 3, 2, 1, 1][i], 0) % 10 === 0; };
@@ -174,7 +175,7 @@ const assert = require('assert');
     // 統編：04595257 手算：0*1,4*2=8,5*1=5,9*2=18→9,5*1=5,2*2=4,5*4=20→2,7*1=7 → 40
     r = V.ubnCheck('04595257'); assert.ok(r.valid && r.sum === 40 && r.oldOk && r.newOk && !r.special);
     assert.ok(!V.ubnCheck('04595258').valid); assert.equal(V.ubnCheck('04595258').reason, 'checksum');
-    for (const bad of ['', '1234567', '123456789', 'abcdefgh', '0459525 7', null]) assert.equal(V.ubnCheck(bad).valid, false);
+    for (const bad of ['', '1234567', '123456789', 'abcdefgh', null]) assert.equal(V.ubnCheck(bad).valid, false);
     assert.equal(V.ubnCheck('1234567').reason, 'format');
     // 第 7 碼為 7 的特例：0000007 + 檢查碼 9 → 總和 19，19 + 1 能被 10 整除
     r = V.ubnCheck('00000079'); assert.ok(r.special && r.sum === 19 && r.oldOk && r.newOk);

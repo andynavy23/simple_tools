@@ -110,6 +110,14 @@
         [hidden] {
             display: none !important;
         }
+
+        .pos {
+            color: var(--ok);
+        }
+
+        .neg {
+            color: var(--bad);
+        }
     </style>
 </head>
 
@@ -128,6 +136,7 @@
             <button class="sm" data-t="ubn" aria-pressed="false">統一編號</button>
             <button class="sm" data-t="card" aria-pressed="false">信用卡</button>
             <button class="sm" data-t="phone" aria-pressed="false">電話</button>
+            <button class="sm" data-t="batch" aria-pressed="false">批次</button>
         </div>
 
         <!-- 身分證 -->
@@ -199,6 +208,15 @@
             <div class="res" id="phoneRes"></div>
             <p class="note">簡易格式檢查：手機為 09 開頭共 10 碼；市話依區碼（02、03、037、04、049、05、06、07、08、082、089、0826、0836）檢查總碼數；0800 為免付費。不保證號碼真的存在或有人使用。不提供電話產生器（避免產生出真實人的號碼）。</p>
         </div>
+
+        <!-- 批次 -->
+        <div class="card" id="p-batch" hidden>
+            <h2>身分證 / 統編批次驗證</h2>
+            <label class="f" for="batchIn">每行一筆（8 碼數字當統編，其他當身分證 / 居留證；最多 500 行）</label>
+            <textarea id="batchIn" rows="8" class="big" style="font-size:16px" autocomplete="off" spellcheck="false" placeholder="A123456789&#10;A123456788&#10;04595257"></textarea>
+            <div class="res" id="batchRes"></div>
+            <div class="row" style="margin-top:10px"><button id="batchCopy" disabled>複製失敗清單</button></div>
+        </div>
     </div>
 
     <template id="help">
@@ -215,6 +233,8 @@
         <ol>
         <li>上方分頁選「身分證 / 居留證」「統一編號」「信用卡」或「電話」。</li>
         <li>在輸入框貼上或輸入號碼，下方即時顯示是否合法、類型與原因（檢查碼錯誤時會告訴你檢查碼應為何）。</li>
+        <li>「批次」分頁：貼上多行（每行一筆，8 碼數字視為統編、其餘視為身分證 / 居留證），表格列出每行通過或失敗與原因，最多 500 行（超過的不處理並提示）；「複製失敗清單」只複製失敗的那幾行。</li>
+        <li>全形數字 / 英文（Ａ１２３…）、空白與連字號會自動處理，結果和半形一樣。</li>
         <li>要測試資料時，到下方「產生測試用號碼」選條件（身分證可選類型、性別、縣市碼；信用卡可選組織、前綴、長度）後按「產生」，再「複製全部」。</li>
         </ol>
         <h3>範例</h3>
@@ -238,6 +258,8 @@
         const { copyWithFeedback, rnd } = Util;
 
         // --- pure ---
+        // 驗證入口統一：NFKC（全形轉半形）、去掉空白與各種連字號
+        const normId = (x) => String(x ?? '').normalize('NFKC').replace(/[\s\-‐-―−]/g, '');
         // ---- 身分證 / 居留證 ----
         const TW_LETTER = { A: 10, B: 11, C: 12, D: 13, E: 14, F: 15, G: 16, H: 17, I: 34, J: 18, K: 19, L: 20, M: 21, N: 22, O: 35, P: 23, Q: 24, R: 25, S: 26, T: 27, U: 28, V: 29, W: 32, X: 30, Y: 31, Z: 33 };
         const TW_CITY = { A: '臺北市', B: '臺中市', C: '基隆市', D: '臺南市', E: '高雄市', F: '新北市', G: '宜蘭縣', H: '桃園市', I: '嘉義市', J: '新竹縣', K: '苗栗縣', L: '臺中縣（舊）', M: '南投縣', N: '彰化縣', O: '新竹市', P: '雲林縣', Q: '嘉義縣', R: '臺南縣（舊）', S: '高雄縣（舊）', T: '屏東縣', U: '花蓮縣', V: '臺東縣', W: '金門縣', X: '澎湖縣', Y: '陽明山（舊）', Z: '連江縣' };
@@ -250,7 +272,7 @@
         }
         // 回傳 { valid, reason: 'format'|'checksum'|'', expected（正確檢查碼）, kind: citizen|resident-new|resident-old, gender: M|F, city }
         function twIdCheck(input) {
-            const id = String(input ?? '').trim().toUpperCase();
+            const id = normId(input).toUpperCase();
             if (!/^[A-Z][1289A-D]\d{8}$/.test(id)) return { valid: false, reason: 'format' };
             const c = id[1], kind = c === '1' || c === '2' ? 'citizen' : c === '8' || c === '9' ? 'resident-new' : 'resident-old';
             const gender = '18AC'.includes(c) ? 'M' : 'F';
@@ -275,7 +297,7 @@
             return [...s].reduce((t, c, i) => { const p = +c * w[i]; return t + Math.floor(p / 10) + p % 10; }, 0);
         }
         function ubnCheck(input) {
-            const s = String(input ?? '').trim();
+            const s = normId(input);
             if (!/^\d{8}$/.test(s)) return { valid: false, reason: 'format' };
             const sum = ubnSum(s), special = s[6] === '7';
             const oldOk = sum % 10 === 0 || (special && (sum + 1) % 10 === 0);
@@ -312,7 +334,7 @@
         }
         // 回傳 { valid, reason: format|length|luhn|networkLength|'', luhn, network, digits }；valid = 長度 12–19 且 Luhn 通過，且（辨識得出發卡組織時）長度符合該組織
         function cardCheck(input) {
-            const digits = String(input ?? '').replace(/[\s-]/g, '');
+            const digits = normId(input);
             if (!/^\d+$/.test(digits)) return { valid: false, reason: 'format' };
             if (digits.length < 12 || digits.length > 19) return { valid: false, reason: 'length', digits };
             const luhn = luhnCheck(digits), network = cardNetwork(digits);
@@ -331,12 +353,23 @@
             return s + luhnDigit(s);
         }
 
+        // ---- 批次：每行一筆，8 碼數字當統編、其餘當身分證 / 居留證；空行略過，上限 500 行 ----
+        const BATCH_MAX = 500;
+        function batchCheck(text) {
+            const lines = String(text ?? '').split(/\r?\n/).map((t, i) => [i + 1, t]).filter(([, t]) => t.trim());
+            const rows = lines.slice(0, BATCH_MAX).map(([line, raw]) => {
+                const id = normId(raw), isU = /^\d{8}$/.test(id), r = isU ? ubnCheck(id) : twIdCheck(id);
+                const reason = r.valid ? '' : r.reason === 'format' ? '格式不對' : isU ? '檢查碼錯誤（新規則）' : `檢查碼錯誤（應為 ${r.expected}）`;
+                return { line, raw: raw.trim(), type: isU ? '統編' : '身分證 / 居留證', valid: r.valid, reason };
+            });
+            return { rows, truncated: lines.length > BATCH_MAX, total: lines.length };
+        }
         // ---- 臺灣電話（簡易格式）----
         // [區碼, 地區, 允許的總碼數（含 0）]；較長的區碼放前面
         const TW_AREA = [['0826', '烏坵', [9]], ['0836', '馬祖', [9]], ['082', '金門', [9]], ['089', '臺東', [9]], ['037', '苗栗', [9]], ['049', '南投', [10]], ['02', '臺北、新北、基隆', [10]], ['03', '桃園、新竹、宜蘭、花蓮', [9, 10]], ['04', '臺中、彰化', [9, 10]], ['05', '雲林、嘉義', [9]], ['06', '臺南、澎湖', [9]], ['07', '高雄', [9, 10]], ['08', '屏東', [9]]];
         // 去掉空白 - . ( )，+886 / 00886 / 886 開頭換成 0；回傳純數字字串或 null（含其他字元）
         function normalizePhone(input) {
-            let s = String(input ?? '').trim().replace(/[\s\-.()]/g, '');
+            let s = String(input ?? '').normalize('NFKC').replace(/[\s\-.()‐-―−]/g, '');
             const m = /^(?:\+886|00886|886)0?(\d+)$/.exec(s);
             if (m) s = '0' + m[1];
             return /^\d+$/.test(s) ? s : null;
@@ -415,6 +448,17 @@
         $('#twIn').oninput = vTw; $('#ubnIn').oninput = vUbn; $('#cardIn').oninput = vCard; $('#phoneIn').oninput = vPhone;
         $('#cardNet').onchange = () => { const d = CARD_NETS[$('#cardNet').value]; $('#cardPre').placeholder = d ? `預設 ${d.prefix}` : '請輸入前綴'; $('#cardLen').placeholder = d ? `預設 ${d.len}` : '預設 16'; };
         $('#cardNet').onchange();
+        let failList = [];
+        $('#batchIn').oninput = () => {
+            const box = $('#batchRes'), r = batchCheck($('#batchIn').value);
+            failList = r.rows.filter(x => !x.valid).map(x => x.raw);
+            $('#batchCopy').disabled = !failList.length;
+            if (!r.rows.length) return box.replaceChildren();
+            const tb = mk('table', {}, mk('tr', {}, ...['行', '輸入', '類型', '結果'].map(t => mk('th', { textContent: t }))));
+            for (const x of r.rows) tb.append(mk('tr', {}, mk('td', { textContent: x.line }), mk('td', { textContent: x.raw }), mk('td', { textContent: x.type }), mk('td', { textContent: x.valid ? '通過' : '失敗：' + x.reason, className: x.valid ? 'pos' : 'neg' })));
+            box.replaceChildren(mk('p', { className: 'note', textContent: `共 ${r.rows.length} 筆，通過 ${r.rows.length - failList.length}、失敗 ${failList.length}` + (r.truncated ? `；超過 ${BATCH_MAX} 行上限，後面 ${r.total - BATCH_MAX} 行未處理` : '') }), tb);
+        };
+        $('#batchCopy').onclick = (e) => copyWithFeedback(e.target, failList.join('\n'));
         $('#tabs').onclick = (e) => {
             const b = e.target.closest('button[data-t]'); if (!b) return;
             document.querySelectorAll('#tabs button').forEach(x => { x.setAttribute('aria-pressed', x === b); $('#p-' + x.dataset.t).hidden = x !== b; });

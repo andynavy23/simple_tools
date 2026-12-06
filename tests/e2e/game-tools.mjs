@@ -27,7 +27,7 @@ await click('.tk .sm'); assert.strictEqual(await ev(() => JSON.parse(localStorag
 await ev(() => { window.__alert = 0; const d = JSON.parse(localStorage.getItem('gametools_daily')); d.games[0].tasks = Array.from({ length: 30 }, (_, i) => ({ id: 't' + i, name: 'x', kind: 'd', done: 0 })); localStorage.setItem('gametools_daily', JSON.stringify(d)); });
 await page.reload(); await ev(() => { window.confirm = () => true; window.alert = () => { window.__alert = 1; }; });
 await ev(() => { document.querySelector('#games .add input').value = '第31項'; }); await click('#games .add button');
-assert.ok(await ev(() => window.__alert === 1 && JSON.parse(localStorage.getItem('gametools_daily')).games[0].tasks.length === 30), '滿了要拒絕');
+assert.ok(await ev(() => !window.__alert && !!document.querySelector('.st-toast:not([hidden])') && JSON.parse(localStorage.getItem('gametools_daily')).games[0].tasks.length === 30), '滿了要拒絕');
 await noOverflow('每日');
 await click('#dClear'); assert.strictEqual(await ev(() => localStorage.getItem('gametools_daily')), null);
 

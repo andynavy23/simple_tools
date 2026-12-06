@@ -35,9 +35,9 @@ try {
     ({ page, errors } = await openPage(browser, 'game-assist/papulatus.html'));
     for (const r of await rect(page, '.switch-row label')) assert.ok(r.h >= 44, 'papulatus label ' + r.h);
 
-    // level-puzzles：有返回連結、副標 >= 12
+    // level-puzzles：有回首頁入口、副標 >= 12
     ({ page, errors } = await openPage(browser, 'mini-games/level-puzzles.html'));
-    assert.ok((await rect(page, 'a.back')).length === 1);
+    assert.ok((await rect(page, '.st-homebtn')).length === 1);   // 回首頁入口只留固定的工具箱鈕（頁內 a.back 被 theme.css 收掉）
     assert.ok(await page.evaluate(() => [...document.querySelectorAll('.lv button small')].every(e => parseFloat(getComputedStyle(e).fontSize) >= 12)));
 
     // stealth-reader：頂欄內容不與圓鈕相交

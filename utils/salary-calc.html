@@ -54,6 +54,7 @@
                 <div><label for="d-rest">休息日天數</label><input id="d-rest" type="number" min="0" value="0"></div>
                 <div><label for="d-holiday">假日出勤天數</label><input id="d-holiday" type="number" min="0" value="0"></div>
             </div>
+            <label style="display:flex;gap:6px;align-items:center;margin:10px 0"><input type="checkbox" id="rest-fix" checked> 休息日依施行細則計算時數（4 小時內算 4、逾 4 至 8 算 8、逾 8 至 12 算 12）</label>
             <div id="ot"></div>
         </div>
 
@@ -121,6 +122,7 @@
         <li>全部都是估算，實際以勞動部 / 勞保局 / 健保署公告與公司規定為準；法規會調整，請以最新公告為準。</li>
         <li>所有輸入（含新分頁）只存成同一份「上次輸入」，沒有歷史清單，不會累積；要清掉就在瀏覽器清除本站資料，或用右上角 💾 備份 / 還原。壞資料會被忽略。</li>
         <li>每天加班超過法定上限的部分不計，並會出現提醒。</li>
+        <li>休息日出勤預設依施行細則算時數：出勤 1 小時以 4 小時計、5 小時以 8 小時計；不想套用就取消勾選，改為實際小時。</li>
         <li>輸入內容會存在這個瀏覽器，不會上傳。</li>
         </ul>
     </template>
@@ -139,6 +141,9 @@
         };
         const hourly = (monthly) => monthly / HOURS_PER_MONTH;
         const maxHours = (kind) => TIERS[kind].reduce((a, [h]) => a + h, 0);
+
+        // 休息日出勤依勞基法施行細則 §24-1：4 小時內以 4 小時計、逾 4 至 8 以 8、逾 8 至 12 以 12；超過 12 照實際（由上限提醒處理）
+        const restBilled = (h) => h <= 0 ? 0 : h <= 4 ? 4 : h <= 8 ? 8 : h <= 12 ? 12 : h;
 
         // 單日加班 hours 小時的加班費；超過上限的部分不計（回傳 capped）
         function otPay(rate, kind, hours) {
@@ -394,7 +399,9 @@
         function render() {
             const monthly = num('salary'), rate = hourly(monthly), warn = [];
             const rows = [['平日加班', 'weekday'], ['休息日出勤', 'rest'], ['假日出勤', 'holiday']].map(([label, kind]) => {
-                const days = Math.floor(num('d-' + kind)), total = num('h-' + kind), per = days ? total / days : 0;
+                const days = Math.floor(num('d-' + kind)), total = num('h-' + kind);
+                let per = days ? total / days : 0;
+                if (kind === 'rest' && $('#rest-fix').checked) per = restBilled(per);
                 const r = otPay(rate, kind, per);
                 if (r.capped > 0) warn.push(`${label}每天 ${per.toFixed(1)} 小時超過上限 ${maxHours(kind)} 小時，超出部分未計`);
                 return [label, r.pay * days];
@@ -412,8 +419,10 @@
                 statRow('應納稅額概算', `${money(t.tax)} 元`, 'ok'), statRow('有效稅率', `${(t.effective * 100).toFixed(2)}%`),
                 ...($('#t-gross').value === '' && num('bonus') > 0 ? [statRow('其中年終 / 獎金多繳的稅', `${money(t.tax - noBonus.tax)} 元`)] : []));
             renderTabs();
-            store.set('salary_calc', Object.fromEntries(ids.map(i => [i, $('#' + i).value])));
+            store.set('salary_calc', { ...Object.fromEntries(ids.map(i => [i, $('#' + i).value])), 'rest-fix': $('#rest-fix').checked ? '1' : '0' });
         }
+        if (saved['rest-fix'] === '0') $('#rest-fix').checked = false;
+        $('#rest-fix').onchange = render;
         ids.forEach(i => { $('#' + i).oninput = render; });
         // 加薪 % 與新月薪互相換算
         $('#r-pct').oninput = () => { $('#r-new').value = Math.round(num('r-cur') * (1 + (parseFloat($('#r-pct').value) || 0) / 100)); render(); };

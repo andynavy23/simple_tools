@@ -429,6 +429,37 @@
             return { line: before.length, col: before[before.length - 1].length + 1 };
         };
 
+        // 嘗試修復常見的非標準 JSON（JS 物件 / JSON5 風格）：移除註解與尾逗號、單引號轉雙引號、鍵補引號。
+        // 回傳 { text, changes: [說明] }；沒有任何改動時 changes 為空
+        function repairJSON(src) {
+            const ch = new Set(); let out = '', i = 0;
+            const n = src.length;
+            while (i < n) {
+                const c = src[i], d = src[i + 1];
+                if (c === '"' || c === "'") { // 字串
+                    let s = '', j = i + 1;
+                    for (; j < n && src[j] !== c; j++) {
+                        if (src[j] === '\\' && j + 1 < n) { const e = src[++j]; s += e === "'" ? "'" : '\\' + e; }
+                        else if (src[j] === '"') s += '\\"';
+                        else if (src[j] === '\n') s += '\\n';
+                        else s += src[j];
+                    }
+                    if (c === "'") ch.add('單引號改成雙引號');
+                    out += '"' + s + '"'; i = j + 1;
+                } else if (c === '/' && d === '/') { while (i < n && src[i] !== '\n') i++; ch.add('移除註解'); }
+                else if (c === '/' && d === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? n : e + 2; ch.add('移除註解'); }
+                else if (c === '}' || c === ']') {
+                    const t = out.replace(/,(\s*)$/, '$1'); if (t !== out) ch.add('移除尾逗號');
+                    out = t + c; i++;
+                } else if (/[A-Za-z_$]/.test(c)) {
+                    let j = i; while (j < n && /[\w$]/.test(src[j])) j++;
+                    const w = src.slice(i, j), k = /^\s*:/.test(src.slice(j));
+                    if (k) { out += '"' + w + '"'; ch.add('鍵補上雙引號'); } else out += w;
+                    i = j;
+                } else { out += c; i++; }
+            }
+            return { text: out, changes: [...ch] };
+        }
         // mode: 'pretty' | 'min' | 'check'；回傳 { ok:true, text, value } 或 { ok:false, message, hint, line, col }
         function formatJSON(text, { indent = 2, sort = false, mode = 'pretty' } = {}) {
             let v;
@@ -1949,6 +1980,18 @@ CREATE TABLE ${q(tbl)} (\n${cols.map((c, i) => `  ${c.text}${i < cols.length - 1
                     extra = `第 ${r.line} 行`.padEnd(8) + l.slice(0, 200) + '\n' + ' '.repeat(8 + Math.max(0, r.col - 1)) + '^';
                 }
                 setStatus(`✗ 不是有效的 JSON：${r.hint || r.message}${r.line ? `（第 ${r.line} 行、第 ${r.col} 欄）` : ''}`, 'err', extra);
+                const rep = repairJSON(text);
+                if (rep.changes.length && formatJSON(rep.text, { mode: 'check' }).ok) {
+                    const b = document.createElement('button'); b.id = 'repair'; b.textContent = '嘗試修復';
+                    b.onclick = () => {
+                        $('#in').value = rep.text;
+                        setStatus('已修復（' + rep.changes.join('、') + '），請確認後再按美化。', 'ok');
+                        const u = document.createElement('button'); u.id = 'undoRepair'; u.textContent = '復原';
+                        u.onclick = () => { $('#in').value = text; setStatus('已復原成原本的內容', 'ok'); };
+                        $('#status').append(u);
+                    };
+                    $('#status').append(b);
+                }
                 return;
             }
             const kind = Array.isArray(r.value) ? `陣列（${r.value.length} 項）` : r.value && typeof r.value === 'object' ? `物件（${Object.keys(r.value).length} 個鍵）` : typeof r.value;

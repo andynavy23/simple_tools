@@ -453,7 +453,21 @@ AB12345678</textarea>
         function renderMain() {
             const flags = [...document.querySelectorAll('.flags input:checked')].map(i => i.value).join('');
             const text = $('#text').value;
-            const r = findMatches($('#re').value, flags, text);
+            const src = $('#re').value, my = ++seq;
+            if (rxWorker) { rxWorker.terminate(); rxWorker = null; }
+            if (!window.Worker) return showMain(findMatches(src, flags, text), text);
+            let w;
+            try { w = rxWorker = new Worker(URL.createObjectURL(new Blob([RX_WORKER], { type: 'text/javascript' }))); }
+            catch (e) { return showMain(findMatches(src, flags, text), text); }
+            const t = setTimeout(() => { w.terminate(); if (my === seq) { rxWorker = null; showMain({ error: '這個樣式在這段文字上太慢（可能是災難性回溯），已中止' }, text); } }, 1500);
+            w.onmessage = (e) => { clearTimeout(t); if (my === seq) showMain(e.data, text); };
+            w.onerror = () => { clearTimeout(t); if (my === seq) showMain({ error: '比對失敗' }, text); };
+            w.postMessage([src, flags, text]);
+        }
+        // 比對放進 Worker（Blob 建立，不依賴外部檔），逾時就中止，頁面不會被災難性回溯卡死
+        const RX_WORKER = `${zhRegexError};${findMatches};onmessage=(e)=>postMessage(findMatches(...e.data));`;
+        let rxWorker = null, seq = 0;
+        function showMain(r, text) {
             const pv = $('#preview'), list = $('#list');
             pv.replaceChildren(); list.replaceChildren();
             $('#err').textContent = r.error || '';

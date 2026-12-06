@@ -154,9 +154,10 @@
                 <label for="payer" class="muted">誰先付</label>
                 <select id="payer"></select>
             </div>
-            <div class="muted" style="margin-top:10px">分攤的人</div>
+            <div class="muted" style="margin-top:10px">分攤的人（右側數字是權重：1 = 一份、0.5 = 半價、2 = 兩份）</div>
             <div class="shares" id="shares"></div>
             <button class="primary" id="eadd">加入這筆支出</button>
+            <button id="ecancel" hidden>取消編輯</button>
             <p class="muted" id="msg" style="margin:8px 0 0;font-size:13px"></p>
         </div>
 
@@ -218,6 +219,8 @@
         <li>在「成員」輸入名字按「新增」（至少 2 人）。</li>
         <li>在「新增支出」填項目、金額，選「誰先付」，勾選分攤的人，按「加入這筆支出」。</li>
         <li>下方「支出紀錄」可刪除錯誤的一筆；「結算」會列出每人可收回 / 應付，以及怎麼轉帳最省事；按「複製結算文字」可貼到 LINE 群組請大家轉帳（每行「小華 → 小明：NT$ 300」，沒有支出時按鈕停用）。</li>
+        <li>不均分：分攤者右邊的數字是權重（預設 1）。小孩半價填 0.5、點比較貴填 2；金額依權重比例分，加總一定等於原金額。</li>
+        <li>寫錯了按該筆的「編輯」，改完按「儲存修改」（會覆蓋原本那一筆，不會多一筆）。</li>
         <li>小費快算：填帳單金額、小費 %、人數，可勾「每人湊整數」。</li>
         <li>租屋水電瓦斯：展開最下面的「租屋水電瓦斯分攤」，新增室友（填房間坪數才能用坪數分法），再「新增月份」：填電、水、瓦斯帳單，各自選分法；選「依用電度數」要填每人度數，電費也可留白只填電價（總額 = 總度數 × 電價）。按「記錄這個月」會存起來並加進累計；記錯就刪掉那個月重記。</li>
         </ol>
@@ -230,7 +233,7 @@
         <h3>小提醒</h3>
         <ul>
         <li>已出現在支出紀錄的成員要先刪掉相關支出才能移除。</li>
-        <li>除不盡的零頭會由前面的人多負擔 1 分。</li>
+        <li>除不盡的零頭依小數餘數大者優先各多 1 分（權重相同時由前面的人多負擔）。</li>
         <li>資料只存在這個瀏覽器；成員最多 30 位、支出最多 500 筆；「全部清除」會刪光成員與支出。</li>
         <li>水電瓦斯：室友最多 10 位、月份記錄最多 60 個月（滿了拒絕新增，請先刪舊月份）；同一個月只能有一筆；已有月份記錄時不能移除室友（會改變過去的分攤），請先刪除月份。按比例分攤除不盡的分，會依「小數餘數最大者優先」每人各多 1 分，加總一定等於帳單。「清除水電瓦斯資料」只刪這一區，不影響上面的成員與支出（備份也包含 bill_util 這個資料）。</li>
         </ul>
@@ -254,7 +257,7 @@
             const net = Object.fromEntries(people.map(p => [p, 0]));
             for (const e of expenses) {
                 net[e.payer] += e.amount;
-                const parts = splitCents(e.amount, e.shares.length);
+                const parts = apportion(e.amount, e.w || e.shares.map(() => 1));
                 e.shares.forEach((p, i) => { net[p] -= parts[i]; });
             }
             // 貪婪配對：最大欠款人 → 最大債權人，轉帳次數最多 n-1 次
@@ -296,10 +299,25 @@
         function normBill(raw) {
             const o = raw && typeof raw === 'object' ? raw : {};
             const people = [...new Set((Array.isArray(o.people) ? o.people : []).filter(p => typeof p === 'string' && p.trim() && p.length <= 30))].slice(0, MAX_PEOPLE);
+            const seenId = new Set();
             const expenses = (Array.isArray(o.expenses) ? o.expenses : []).filter(e => e && people.includes(e.payer) && Number.isSafeInteger(e.amount) && e.amount > 0
                 && Array.isArray(e.shares) && e.shares.length && e.shares.every(p => people.includes(p))).slice(0, MAX_EXPENSES)
-                .map(e => ({ desc: typeof e.desc === 'string' ? e.desc.slice(0, 40) : '', payer: e.payer, amount: e.amount, shares: [...new Set(e.shares)] }));
+                .map(e => {
+                    // 分攤者去重；權重 e.w 與 shares 同序，壞值一律當 1
+                    const shares = [], w = [];
+                    e.shares.forEach((p, i) => { if (shares.includes(p)) return; const x = Number(Array.isArray(e.w) ? e.w[i] : 1); shares.push(p); w.push(Number.isFinite(x) && x > 0 && x <= 1e4 ? x : 1); });
+                    let id = typeof e.id === 'string' && e.id && e.id.length <= 40 && !seenId.has(e.id) ? e.id : uid();
+                    seenId.add(id);
+                    return { id, desc: typeof e.desc === 'string' ? e.desc.slice(0, 40) : '', payer: e.payer, amount: e.amount, shares, w };
+                });
             return { people, expenses };
+        }
+        // 編輯：用 id 覆蓋原筆（沿用 normBill 驗證；不存在或驗證失敗回 null）
+        function replaceExpense(S, id, e) {
+            if (!S.expenses.some(x => x.id === id)) return null;
+            const n = normBill({ people: S.people, expenses: [{ ...e, id }] });
+            if (!n.expenses.length) return null;
+            return { ...S, expenses: S.expenses.map(x => x.id === id ? n.expenses[0] : x) };
         }
         // ---------- 租屋水電瓦斯 ----------
         // bill_util = { members: [{ id, name, ping }], months: [{ id, ym, items: { elec|water|gas: { total（分）, method } }, kwh: { 室友 id: 度數 } }] }
@@ -450,22 +468,25 @@
             // 保留目前的勾選；新加入的成員預設勾選
             const checked = new Set([...document.querySelectorAll('#shares input:checked')].map(i => i.value));
             const shown = new Set([...document.querySelectorAll('#shares input')].map(i => i.value));
+            const wv = Object.fromEntries([...document.querySelectorAll('#shares .wt')].map(i => [i.dataset.p, i.value]));
             $('#shares').replaceChildren(...S.people.map(p => {
-                const l = el('label'), i = document.createElement('input');
+                const l = el('label'), i = document.createElement('input'), w = document.createElement('input');
                 i.type = 'checkbox'; i.value = p; i.checked = !shown.has(p) || checked.has(p);
-                l.append(i, p);
+                w.type = 'number'; w.className = 'wt'; w.dataset.p = p; w.min = '0'; w.step = 'any'; w.inputMode = 'decimal'; w.value = wv[p] || '1'; w.title = '權重（1 = 一份，0.5 = 半價，2 = 兩份）'; w.setAttribute('aria-label', p + ' 分攤權重');
+                l.append(i, p, w);
                 return l;
             }));
             // 支出
             const ls = $('#list');
             ls.replaceChildren();
             if (!S.expenses.length) ls.append(el('div', '還沒有支出', 'muted'));
-            S.expenses.forEach((e, idx) => {
+            S.expenses.forEach((e) => {
                 const row = el('div', null, 'li'), left = el('div');
-                left.append(el('b', e.desc || '支出'), el('small', `${e.payer} 先付 ・ 分攤：${e.shares.length === S.people.length ? '全部人' : e.shares.join('、')}`));
-                const right = el('div'), d = el('button', '刪除', 'del');
-                d.onclick = () => { S.expenses.splice(idx, 1); save(); render(); };
-                right.append(el('b', money(e.amount)), ' ', d);
+                left.append(el('b', e.desc || '支出'), el('small', `${e.payer} 先付 ・ 分攤：${e.w.some(x => x !== 1) ? e.shares.map((p, i) => p + '×' + e.w[i]).join('、') : e.shares.length === S.people.length ? '全部人' : e.shares.join('、')}`));
+                const right = el('div'), d = el('button', '刪除', 'del'), ed = el('button', '編輯', 'del');
+                d.onclick = () => { if (editId === e.id) cancelEdit(); S.expenses = S.expenses.filter(x => x.id !== e.id); save(); render(); };
+                ed.onclick = () => startEdit(e);
+                right.append(el('b', money(e.amount)), ' ', ed, d);
                 right.style.whiteSpace = 'nowrap';
                 row.append(left, right);
                 ls.append(row);
@@ -522,17 +543,38 @@
             const shares = [...document.querySelectorAll('#shares input:checked')].map(i => i.value);
             if (S.people.length < 2) return flash('請先新增至少 2 位成員');
             if (!(amount > 0) || amount >= 1e11) return flash('請輸入大於 0、小於 10 億的金額');
-            if (S.expenses.length >= MAX_EXPENSES) return flash(`支出最多 ${MAX_EXPENSES} 筆，請先清除或刪除舊的`);
+            if (!editId && S.expenses.length >= MAX_EXPENSES) return flash(`支出最多 ${MAX_EXPENSES} 筆，請先清除或刪除舊的`);
             if (!shares.length) return flash('請至少選一位分攤的人');
-            S.expenses.push({ desc: $('#desc').value.trim(), payer: $('#payer').value, amount, shares });
-            $('#desc').value = ''; $('#amount').value = '';
-            flash('');
+            const w = [...document.querySelectorAll('#shares input:checked')].map(i => parseFloat(i.parentNode.querySelector('.wt').value));
+            if (w.some(x => !(x > 0 && x <= 1e4))) return flash('權重請填大於 0 的數字（預設 1）');
+            const e = { desc: $('#desc').value.trim(), payer: $('#payer').value, amount, shares, w };
+            if (editId) {
+                const r = replaceExpense(S, editId, e);
+                if (!r) return flash('這筆支出已不存在或資料不正確');
+                S = r;
+            } else S.expenses.push(normBill({ people: S.people, expenses: [e] }).expenses[0]);
+            cancelEdit(); flash('');
             save(); render();
         };
+        let editId = null;
+        function cancelEdit() {
+            editId = null; $('#desc').value = ''; $('#amount').value = '';
+            document.querySelectorAll('#shares .wt').forEach(i => { i.value = '1'; });
+            $('#eadd').textContent = '加入這筆支出'; $('#ecancel').hidden = true;
+        }
+        function startEdit(e) {
+            editId = e.id; $('#desc').value = e.desc; $('#amount').value = e.amount / 100; $('#payer').value = e.payer;
+            document.querySelectorAll('#shares input[type=checkbox]').forEach(i => {
+                const k = e.shares.indexOf(i.value); i.checked = k >= 0; i.parentNode.querySelector('.wt').value = k >= 0 ? e.w[k] : 1;
+            });
+            $('#eadd').textContent = '儲存修改'; $('#ecancel').hidden = false; flash('編輯中：改完按「儲存修改」');
+            $('#eadd').scrollIntoView({ block: 'center' });
+        }
+        $('#ecancel').onclick = () => { cancelEdit(); flash(''); };
         $('#clear').onclick = () => {
             if (!confirm('確定要清除所有成員與支出嗎？')) return;
             S = { people: [], expenses: [] };
-            flash(''); save(); render();
+            cancelEdit(); flash(''); save(); render();
         };
         // ---------- 租屋水電瓦斯 ----------
         const kStr = (c) => (c / 100).toLocaleString('zh-TW', { minimumFractionDigits: 0, maximumFractionDigits: 2 });

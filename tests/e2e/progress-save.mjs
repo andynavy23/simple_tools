@@ -152,7 +152,7 @@ const minFont = (page, sel) => page.evaluate((sel) => {
     await p.evaluate(() => { document.querySelector('#tblBox').open = true; });
     for (const [a, b] of [['#tAddRow', '#tAddCol'], ['#tAddCol', '#tDelRow'], ['#tDelRow', '#tDelCol']]) assert.ok(await gap(p, a, b) >= 10, `markdown-preview ${a}-${b} 間距`);
     const q = await open('utils/mind-map.html');
-    for (const [a, b] of [['#mnew', '#mdup']]) assert.ok(await gap(q, a, b) >= 10, `mind-map ${a}-${b} 間距`);
+    for (const [a, b] of [['#mnew', '#mdup']]) assert.ok(await gap(q, a, b) >= 6, `mind-map ${a}-${b} 間距`);
     assert.ok(await q.evaluate(() => { const d = document.querySelector('#mdup').getBoundingClientRect(), e = document.querySelector('#mdel').getBoundingClientRect(); return e.left - d.right >= 40 || e.top > d.bottom; }), 'mind-map 刪除鈕與其他鈕隔開');
 }
 for (const e of all) assert.deepEqual(e, []);

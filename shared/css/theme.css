@@ -476,9 +476,15 @@ h2 {
 
 .fgrid label {
     display: block;
+    margin-bottom: 6px;
+}
+
+/* 表單欄位標籤（卡片內沒有 class、沒包輸入框的 label）：13px 半粗、比 muted 深一階，與 16px 輸入框和襯線卡片標題之間有層級 */
+.card label:not([class]):not(:has(input, select, textarea)),
+.fgrid label {
     font-size: 13px;
-    color: var(--muted);
-    margin-bottom: 4px;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--text) 72%, var(--bg));
 }
 
 .fgrid input {
@@ -554,21 +560,97 @@ details[open]>:not(summary) {
     font-size: 17px;
 }
 
-/* 輸入欄位（不含 checkbox / radio / range / color）。用 :where 壓低權重，頁面自己的 class 可直接覆寫 */
+/* 輸入欄位（不含 checkbox / radio / range / color）。用 :where 壓低權重，頁面自己的 class 可直接覆寫。
+   底色：頁面上用卡片色、卡片內用頁面底色（細線框、不像凹槽）；聚焦才加粗主色框 */
 input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])),
 select,
 textarea {
     font: inherit;
     color: var(--text);
-    background: var(--fill);
+    background: var(--card);
     border: var(--input-border, var(--btn-border));
     border-radius: var(--radius-sm);
     padding: 9px 12px;
     min-width: 0;
 }
 
+.card :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]), select, textarea) {
+    background: var(--bg);
+}
+
+input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file])):focus,
+select:focus,
+textarea:focus {
+    border-color: var(--focus);
+    box-shadow: 0 0 0 1px var(--focus);
+}
+
 textarea {
     width: 100%;
+}
+
+/* 勾選框 / 單選：自繪（原生的未勾選是整塊亮白，深色頁面最刺眼）。未勾選 = 卡片色 + 細框，勾選 = 主色；:where 讓頁面自己的開關樣式可覆寫 */
+input:where([type=checkbox], [type=radio]) {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    margin: 3px;
+    vertical-align: middle;
+    border: 1.5px solid var(--line-strong, var(--muted));
+    border-radius: min(var(--radius-sm), 5px);
+    background: var(--card);
+    cursor: pointer;
+}
+
+input:where([type=radio]) {
+    border-radius: 50%;
+}
+
+input:where([type=checkbox], [type=radio]):checked {
+    background: var(--blue);
+    border-color: var(--blue);
+}
+
+input:where([type=checkbox]):checked::before {
+    content: "";
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--on-blue);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
+}
+
+input:where([type=radio]):checked {
+    box-shadow: inset 0 0 0 4px var(--card);
+}
+
+input:where([type=checkbox], [type=radio]):disabled {
+    opacity: .5;
+    cursor: default;
+}
+
+/* 完成回饋的短動效（Util.pop(el) 觸發；chrome.js 對勾選框自動套用）；「減少動態效果」時底部規則會把它壓到近乎 0 */
+@keyframes st-pop {
+    50% {
+        transform: scale(1.06);
+    }
+}
+
+.st-pop {
+    animation: st-pop .2s ease;
+}
+
+/* 空狀態：置中、淡色、虛線框，不放 emoji */
+.empty {
+    text-align: center;
+    color: var(--muted);
+    padding: 24px 16px;
+    margin: 12px 0;
+    border: 1px dashed var(--line-strong, var(--line));
+    border-radius: var(--radius);
 }
 
 /* 原生下拉選單的選項底色跟系統深淺走、不跟頁面風格走（深色風格配淺色系統會變成淺字配白底），所以明確指定 */
@@ -693,6 +775,30 @@ input[type=file]::file-selector-button {
     .li {
         flex-wrap: wrap;
     }
+}
+
+/* 桌機：頁面欄寬只有 560 / 760 / 1040 三種（chrome.js 依頁面的 --wrap-w 算出 --wrap-x），換頁時標題左緣只落在 3 個位置 */
+@media (min-width: 1000px) {
+    .wrap {
+        max-width: var(--wrap-x, var(--wrap-w));
+    }
+}
+
+/* 手機：標題不要被右上角按鈕列壓住。首頁（沒有工具箱鈕）的標題在按鈕列左邊，像素 / 霓虹字距較大會被擠到右側，所以限寬；
+   工具頁（chrome.js 加 .st-hashome）把「‹ 工具箱」連結收掉後，用上方留白讓標題落在按鈕列下面 */
+@media (max-width: 600px) {
+    :root:not(.st-hashome) .wrap h1 {
+        max-width: calc(100% - 156px);
+    }
+
+    :root.st-hashome .wrap {
+        padding-top: 60px;
+    }
+}
+
+/* chrome.js 在有「工具箱」鈕的頁面加 .st-hashome：頁內重複的「‹ 工具箱」連結不顯示 */
+:root.st-hashome a.back[href$="index.html"] {
+    display: none;
 }
 
 /* 桌面寬螢幕：計算類工具（頁面直屬有標題為「結果」的 .card，由 chrome.js 標成 .st-result）改左輸入、右結果兩欄，結果卡跟著捲動 */

@@ -9,7 +9,7 @@
  *   首頁用 content="*" 代表全站）。有宣告就會出現「💾」按鈕，可匯出 / 載入 JSON 備份（換瀏覽器、清除網站資料前先匯出）。
  *   載入時只會寫入符合宣告的鍵（首頁的全站備份例外），並會先讓使用者確認。
  * 切換風格 / 明暗（含系統明暗改變）後會在 window 派發 'st-themechange'；canvas 圖表監聽它即可用新顏色重畫。
- * 提示訊息：Chrome.toast(文字, 毫秒, 種類, {label, onClick}) 顯示非阻塞的小提示（最後一個參數選用，加一顆「復原」之類的按鈕）；Chrome.storageFailed() 是「儲存失敗」的標準提示
+ * 提示訊息：Chrome.toast(文字, 毫秒, 種類 '' | 'ok'（綠邊 + ✓，成功用）| 'bad'（錯誤）, {label, onClick}) 顯示非阻塞的小提示（最後一個參數選用，加一顆「復原」之類的按鈕）；Chrome.storageFailed() 是「儲存失敗」的標準提示
  *   （Util.store.set 失敗時會自動呼叫；不用 Util.store 而直接寫 localStorage 的頁面，要在 catch 裡自己呼叫）。
  * 沒有 JS 時退回蘋果風格並跟隨系統明暗（見 theme.css）。
  */
@@ -159,8 +159,11 @@
 .st-help kbd{padding:1px 6px;border-radius:5px;border:1px solid var(--line);background:var(--fill);font:12px ui-monospace,Menlo,Consolas,monospace}
 .st-help footer{position:sticky;bottom:0;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;background:var(--card);border-top:1px solid var(--line)}
 @media (pointer:coarse){input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]),select,textarea{font-size:16px!important}}
-.st-toast{position:fixed;left:50%;bottom:max(18px,calc(env(safe-area-inset-bottom) + 10px));transform:translateX(-50%);z-index:70;max-width:min(92vw,460px);padding:12px 16px;border-radius:var(--radius-sm);background:var(--text);color:var(--bg);font:14px/1.5 var(--font);box-shadow:0 6px 24px rgba(0,0,0,.35);text-align:center}
+.st-toast{position:fixed;left:50%;bottom:max(18px,calc(env(safe-area-inset-bottom) + 10px));transform:translateX(-50%);z-index:70;max-width:min(92vw,460px);padding:12px 16px;border-radius:var(--radius-sm);background:var(--text);color:var(--bg);border:1px solid var(--line);font:14px/1.5 var(--font);text-align:center;animation:st-toast-in .15s ease}
+@keyframes st-toast-in{from{opacity:0;transform:translate(-50%,8px)}}
 .st-toast.bad{background:var(--bad);color:#fff}
+.st-toast.ok{border-left:3px solid var(--ok)}
+.st-toast.ok::before{content:'';display:inline-block;width:1.1em;height:1.1em;margin-right:6px;vertical-align:-.2em;background:var(--ok);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat}
 .st-toast button{margin-left:10px;padding:4px 12px;background:transparent;color:inherit;border:1px solid currentColor;font-weight:600}
 .st-data p{margin:8px 0}
 .st-data .st-btns{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
@@ -391,6 +394,7 @@
         if (h && !rb) { rb = el('button', { type: 'button', class: 'st-res', text: '↓ 看結果' }); rb.onclick = () => rh && rh.scrollIntoView({ behavior: 'smooth', block: 'start' }); document.body.append(rb); }
         rh = h || null;
         document.querySelectorAll('h2').forEach((x) => { if (/^(計算)?結果$/.test(x.textContent.trim())) { const c = x.closest('.card'); if (c) c.classList.add('st-result'); } });
+        document.querySelectorAll('.wrap>.card#out').forEach((c) => c.classList.add('st-result'));       // 計算機的結果卡沒有「結果」標題時用 id=out
         if (rb) rb.hidden = !h || h.getBoundingClientRect().top < innerHeight - 140;
     }
     // 記住目前分頁（sessionStorage，只在這個瀏覽器分頁內有效；頁面自己已用 localStorage 還原到別的分頁時不覆蓋）：點分頁鈕記索引，重新載入時若目前是第 1 個分頁就點回去
@@ -408,6 +412,7 @@
     }
     function trackTabs() {
         document.addEventListener('click', (e) => {
+            const rb = e.target.closest && e.target.closest('button'); if (rb && /重設|重置|清除全部|全部清除|reset/i.test(rb.textContent + (rb.id || ''))) { try { sessionStorage.removeItem(tabKey); } catch (err) { /* ignore */ } }   // 「重設」會清資料並重載：要回到預設分頁，不要被記住的分頁拉回去
             const b = e.target.closest && e.target.closest('.tabs>button,#tabs>button,[role=tablist]>button'); if (!b) return;
             const t = b.parentElement, ci = tabsOf().indexOf(t), i = [...t.querySelectorAll(':scope>button')].indexOf(b);
             if (ci < 0 || i < 0) return;
@@ -427,6 +432,7 @@
         if (CHROME_SRC && !document.querySelector('#q[type=search]') && !document.querySelector('meta[name=st-home][content=off]')) {
             const hb = el('button', { type: 'button', class: 'st-homebtn', 'aria-label': '回工具箱', title: '回工具箱' }); hb.innerHTML = ICON.home + '<span class="st-lb">工具箱</span>';
             hb.onclick = () => { location.href = new URL('../../index.html', CHROME_SRC).href; }; bar.append(hb);
+            if (themed) root.classList.add('st-hashome');       // 頁內重複的「‹ 工具箱」連結改由 theme.css 收掉（只留固定的這一顆）
         }
         if (metaKeys()) { const d = el('button', { type: 'button', class: 'st-databtn', 'aria-label': '資料備份與還原', title: '資料備份與還原' }); d.innerHTML = ICON.save + '<span class="st-lb">備份</span>'; d.onclick = () => openData(); bar.append(d); }
         if (!root.lang) root.lang = 'zh-TW';
@@ -452,6 +458,10 @@
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); try { sessionStorage.setItem('st_focus_search', '1'); } catch (err) { /* 沒有也只是不自動聚焦 */ } location.href = new URL('../../index.html', CHROME_SRC).href; }
         });
         if (!document.querySelector('#q[type=search]')) trackTabs();
+        // 桌機欄寬只用 560 / 760 / 1040 三種（theme.css 的 --wrap-x），換頁時標題左緣只有 3 個位置
+        const ww = parseFloat(getComputedStyle(root).getPropertyValue('--wrap-w')); if (ww > 0) root.style.setProperty('--wrap-x', (ww <= 600 ? 560 : ww <= 800 ? 760 : 1040) + 'px');
+        // 勾選框變動時給一下短動效（theme.css 的 st-pop）
+        document.addEventListener('change', (e) => { const t = e.target; if (t && t.matches && t.matches('input[type=checkbox]')) { t.classList.remove('st-pop'); void t.offsetWidth; t.classList.add('st-pop'); } });
         new MutationObserver(later).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-selected', 'class'] });
         addEventListener('scroll', later, { passive: true }); addEventListener('resize', later); later();
     }

@@ -156,10 +156,12 @@
             <textarea id="src" spellcheck="false" placeholder="姓名,部門,年資&#10;小明,工程,3&#10;&quot;王, 小華&quot;,設計,5" aria-label="CSV 內容"></textarea>
             <div class="row">
                 <input type="file" id="file" aria-label="選擇 CSV 檔案" accept=".csv,.tsv,.txt,text/csv,text/plain">
+                <label for="enc">檔案編碼</label><select id="enc"><option value="auto">自動（UTF-8 / Big5）</option><option value="utf-8">UTF-8</option><option value="big5">Big5</option><option value="gbk">GBK</option></select>
                 <label for="delim">分隔符號</label><select id="delim"><option value="auto">自動判斷</option><option value=",">逗號 ,</option><option value="&#9;">Tab</option><option value=";">分號 ;</option><option value="|">直線 |</option></select>
                 <label><input type="checkbox" id="hdr" checked> 第一列是標題</label>
             </div>
             <div class="row"><label for="xfile">Excel（.xlsx）</label><input type="file" id="xfile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><button class="sm" id="xsave">把目前表格下載成 XLSX</button></div>
+            <div class="muted" id="encNote" role="status"></div>
             <div class="err" id="err" role="alert"></div>
         </div>
 
@@ -170,6 +172,7 @@
 
         <div class="card">
             <div class="row" style="margin-top:0"><button data-o="json" class="sm" aria-pressed="true">JSON</button><button data-o="md" class="sm" aria-pressed="false">Markdown 表格</button><button data-o="tsv" class="sm" aria-pressed="false">TSV</button><button class="sm" id="copy" style="margin-left:auto">複製</button><button class="sm" id="save">下載</button></div>
+            <div class="row"><label><input type="checkbox" id="guard"> 文字欄防公式（以 = + - @ 開頭的文字前面加 '，避免 Excel 當公式執行；數字不動）</label></div>
             <pre id="out"></pre>
         </div>
 
@@ -247,6 +250,7 @@
         <h3>小提醒</h3>
         <ul>
         <li>支援引號、雙引號跳脫與儲存格內換行</li>
+        <li>數字清理與排序：1,000、NT$1,200 視為數字；逗號後只有 1–2 位（1.234,56、12,5）視為歐式小數逗號。</li>
         <li>XLSX 只處理第一個工作表的文字與數字：公式讀取的是已算好的值，日期會是數字序號，格式、顏色、合併儲存格都不保留；上限 10 MB、10 萬列、500 欄。寫出時「007」、超過 15 位的數字會保持文字，其餘數字寫成數字儲存格</li>
         <li>表格最多顯示前 500 列，輸出則包含全部符合篩選的列</li>
         <li>進階處理都是對「完整表格」操作（不含篩選與排序），沒有儲存任何資料，只能復原一步；套用後第一列一定成為標題。拆分一欄最多 10 段；欄數上限 500、JOIN 結果上限 10 萬列；樞紐表的列欄位相異值最多 10000 個、欄欄位最多 200 個，超過會提示換欄而不是截斷。</li>
@@ -261,6 +265,14 @@
         const { download, parseCSV, toObjects, isNum, csvStringify } = Util;
 
         // --- pure ---
+        // 檔案位元組 → 文字：先試 UTF-8（嚴格），失敗改用 Big5（台灣 Excel 另存 CSV 常見）；enc 指定時照指定解讀
+        function decodeBytes(u8, enc = 'auto') {
+            const dec = (l, fatal) => new TextDecoder(l, { fatal }).decode(u8);
+            if (enc !== 'auto') return { text: dec(enc, false), enc };
+            try { return { text: dec('utf-8', true), enc: 'utf-8' }; } catch (e) { return { text: dec('big5', false), enc: 'big5' }; }
+        }
+        // 文字欄防公式：不是數字、且以 = + - @ Tab 開頭的格子前綴 '
+        function guardFormula(rows) { return rows.map(r => r.map(c => { const v = String(c ?? ''); return /^[=+\-@\t]/.test(v) && normNumber(v) === null ? "'" + v : c; })); }
         // 判斷分隔符號：在前幾列中，各候選符號出現次數一致且最多者勝出
         function detectDelimiter(text) {
             const lines = text.split(/\r?\n/).filter(l => l.trim()).slice(0, 10); let best = ',', score = -1;
@@ -274,7 +286,7 @@
         }
 
         // 比較：兩邊都是數字就用數值比，否則用字串（含中文）比
-        const cmp = (a, b) => (isNum(a) && isNum(b) ? parseFloat(a) - parseFloat(b) : String(a).localeCompare(String(b), 'zh-Hant', { numeric: true }));
+        const cmp = (a, b) => { const x = normNumber(a), y = normNumber(b); return x !== null && y !== null ? x - y : String(a).localeCompare(String(b), 'zh-Hant', { numeric: true }); };
         function sortRows(rows, col, dir) { return [...rows].sort((x, y) => dir * cmp(x[col] ?? '', y[col] ?? '')); }
         const filterRows = (rows, q) => { q = q.trim().toLowerCase(); return q ? rows.filter(r => r.some(c => String(c).toLowerCase().includes(q))) : rows; };
 
@@ -409,11 +421,14 @@
         const ADV_MAX_COLS = 500, ADV_MAX_ROWS = 100000, SPLIT_MAX = 10, PIVOT_MAX_ROWS = 10000, PIVOT_MAX_COLS = 200, HTML_MAX_CHARS = 2000000, HTML_MAX_TABLES = 50;
         const blank = (v) => String(v ?? '').trim() === '';
         // 數字：全形轉半形、去千分位 / 貨幣符號 / 空白，(123) 視為 -123；不是數字回傳 null。decimals 為 null 時保留原本的位數
-        function normNumber(s, decimals = null) {
-            let t = String(s ?? '').normalize('NFKC').trim().replace(/^(NT\$|US\$|[$¥€£])\s*/i, '').replace(/,/g, '').replace(/\s+/g, '');
+        function normNumber(s, decimals = null, percent = 'none') {
+            let t = String(s ?? '').normalize('NFKC').trim().replace(/^(NT\$|US\$|[$¥€£])\s*/i, '').replace(/\s+/g, ''), pct = false;
+            if (percent !== 'none' && t.endsWith('%')) { t = t.slice(0, -1); pct = true; } // 5% / 12.5 % → frac 轉 0.05、keep 保留 5
+            t = /^[-+(]?\d+(\.\d{3})*,\d{1,2}\)?$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, ''); // 1.234,56 / 12,5 逗號後 1–2 位 = 歐式小數
             const neg = /^\(.+\)$/.test(t); if (neg) t = t.slice(1, -1);
             if (!/^[-+]?(\d+(\.\d*)?|\.\d+)$/.test(t)) return null;
             t = t.replace(/^\+/, ''); if (neg) t = t.startsWith('-') ? t.slice(1) : '-' + t;
+            if (pct && percent === 'frac') t = String(+(Number(t) / 100).toPrecision(12));
             return decimals === null ? t : Number(t).toFixed(decimals);
         }
         const dateOk = (y, m, d) => { const t = new Date(Date.UTC(y, m - 1, d)); return m >= 1 && m <= 12 && t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d; };
@@ -465,7 +480,7 @@
             } else if (op === 'number' || op === 'date') {
                 if (!ci.length) throw new Error('請先勾選要處理的欄位'); let bad = 0;
                 const dec = p.mode === undefined || p.mode === '' || p.mode === 'keep' ? null : Math.max(0, Math.min(10, Math.trunc(Number(p.mode)) || 0));
-                each(ci, (v) => { if (blank(v)) return; const o = op === 'number' ? normNumber(v, dec) : normDate(v, p.mode === '/' ? '/' : '-', p.mode2); if (o === null) { bad++; return; } return o; });
+                each(ci, (v) => { if (blank(v)) return; const o = op === 'number' ? normNumber(v, dec, p.mode2 || 'none') : normDate(v, p.mode === '/' ? '/' : '-', p.mode2); if (o === null) { bad++; return; } return o; });
                 if (bad) note = `${bad} 格認不出格式，已保持原樣`;
             } else throw new Error('未知的操作');
             return { header: H, rows: R, changed, unit, note };
@@ -557,13 +572,18 @@
                 t.append(tb);
             }
             $('#info').textContent = header.length ? `${rows.length} / ${body.length} 列 × ${header.length} 欄${rows.length > 500 ? '（只顯示前 500 列）' : ''}` : '';
+            if ($('#guard').checked) rows = guardFormula(rows);
             const out = outKind === 'json' ? JSON.stringify(toObjects(header, rows), null, 2) : outKind === 'md' ? toMarkdown(header, rows) : toTSV(header, rows);
             $('#out').textContent = header.length ? out : '';
             advCols();
         }
 
-        $('#src').oninput = load; $('#delim').onchange = load; $('#hdr').onchange = load; $('#filter').oninput = render;
-        $('#file').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 5e6) { $('#err').textContent = '檔案太大（上限 5 MB）'; return; } $('#src').value = await f.text(); load(); };
+        $('#src').oninput = load; $('#delim').onchange = load; $('#hdr').onchange = load; $('#filter').oninput = render; $('#guard').onchange = render;
+        $('#file').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 5e6) { $('#err').textContent = '檔案太大（上限 5 MB）'; return; } rawMain = new Uint8Array(await f.arrayBuffer()); loadRaw(); };
+        let rawMain = null, rawRight = null;
+        const encNote = (d) => d.enc === 'utf-8' ? '' : `已用 ${d.enc === 'big5' ? 'Big5' : d.enc.toUpperCase()} 解讀，若不對可改選編碼`;
+        function loadRaw() { const d = decodeBytes(rawMain, $('#enc').value); $('#src').value = d.text; load(); $('#encNote').textContent = encNote(d); }
+        $('#enc').onchange = () => { if (rawMain) loadRaw(); if (rawRight) loadRawRight(); };
         document.querySelectorAll('[data-o]').forEach(b => { b.onclick = () => { outKind = b.dataset.o; document.querySelectorAll('[data-o]').forEach(x => x.setAttribute('aria-pressed', x === b)); render(); }; });
         // XLSX：讀取只取第一個工作表的字串與數字；寫出用目前（已篩選、已排序）的表格
         async function inflateRaw(data, maxOut) {
@@ -596,7 +616,7 @@
             fill: { name: '補空值', cols: '要補的欄位（不勾 = 全部欄位）', b: ['方式', [['fixed', '固定值'], ['prev', '同欄上一列'], ['mean', '同欄平均'], ['mode', '同欄最常出現']]], a: ['固定值', ''] },
             split: { name: '欄位拆分', cols: '要拆的欄位（選一欄）', a: ['分隔字元', ','], keep: 1 },
             merge: { name: '欄位合併', cols: '要合併的欄位（至少兩欄）', a: ['分隔字串', ' '], keep: 1 },
-            number: { name: '數字格式統一', cols: '要處理的欄位（去千分位 / 貨幣符號）', b: ['小數位', [['keep', '維持原位數'], ['0', '0 位'], ['1', '1 位'], ['2', '2 位'], ['3', '3 位'], ['4', '4 位']]] },
+            number: { name: '數字格式統一', cols: '要處理的欄位（去千分位 / 貨幣符號 / 百分比）', b: ['小數位', [['keep', '維持原位數'], ['0', '0 位'], ['1', '1 位'], ['2', '2 位'], ['3', '3 位'], ['4', '4 位']]], b2: ['百分比（5%）', [['none', '不處理（認不出）'], ['frac', '轉成 0.05'], ['keep', '保留 5']]] },
             date: { name: '日期格式統一', cols: '要處理的欄位（含民國年）', b: ['輸出', [['-', 'YYYY-MM-DD'], ['/', 'YYYY/MM/DD']]], b2: ['M/D/YYYY 順序', [['mdy', '月/日/年'], ['dmy', '日/月/年']]] },
         };
         let undoState = null, advSig = null, right = null, pvOut = null;
@@ -648,7 +668,8 @@
             } catch (e) { amsg('右表讀取失敗：' + e.message, true); }
         }
         $('#j2').oninput = parseRight;
-        $('#j2f').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 5e6) { amsg('右表檔案太大（上限 5 MB）', true); return; } $('#j2').value = await f.text(); parseRight(); };
+        $('#j2f').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 5e6) { amsg('右表檔案太大（上限 5 MB）', true); return; } rawRight = new Uint8Array(await f.arrayBuffer()); loadRawRight(); };
+        function loadRawRight() { const d = decodeBytes(rawRight, $('#enc').value); $('#j2').value = d.text; parseRight(); if (d.enc !== 'utf-8') amsg('右表' + encNote(d)); }
         $('#jgo').onclick = () => {
             if (!header.length) return amsg('還沒有表格資料', true); if (!right) return amsg('請先貼上或載入右表', true);
             try {
