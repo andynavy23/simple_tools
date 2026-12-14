@@ -10,28 +10,38 @@
     <meta property="og:description" content="左邊寫 Markdown，右邊即時預覽，可複製 HTML。" />
     <meta property="og:image" content="https://andynavy23.github.io/simple_tools/assets/og-image.png" />
     <meta property="og:url" content="https://andynavy23.github.io/simple_tools/utils/markdown-preview.html" />
-    <meta name="st-keys" content="md_src">
+    <meta name="st-keys" content="md_src,md_layout">
     <title>Markdown 即時預覽</title>
     <link rel="stylesheet" href="../shared/css/theme.css">
     <script src="../shared/js/chrome.js"></script>
     <style>
         :root {
-            --wrap-w: 1100px;
+            --wrap-w: 1500px;
             --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Noto Sans TC", monospace;
         }
 
         .two {
             display: grid;
-            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-            gap: 16px;
+            grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr);   /* 並排時由 JS 依拖曳比例改寫 */
+            gap: 0;
         }
+
+        .two[data-view=edit] { grid-template-columns: minmax(0, 1fr); }
+        .two[data-view=prev] { grid-template-columns: minmax(0, 1fr); }
+        .two[data-view=edit]>.card:nth-child(3),
+        .two[data-view=prev]>.card:first-child,
+        .two:not([data-view=split])>.gutter { display: none; }
+
+        .gutter { cursor: col-resize; touch-action: none; position: relative; }
+        .gutter::after { content: ""; position: absolute; top: 0; bottom: 0; left: 6px; width: 2px; background: var(--line); border-radius: 2px; }
+        .gutter:hover::after, .gutter:focus-visible::after, .gutter.drag::after { background: var(--blue); width: 4px; left: 5px; }
 
         .two>.card {
             min-width: 0;
         }
 
         .mtabs {
-            display: none;
+            display: flex;
             gap: 8px;
             margin-bottom: 12px;
         }
@@ -42,16 +52,18 @@
 
 
         @media (max-width: 760px) {
-            .two {
-                grid-template-columns: minmax(0, 1fr);
+            .two,
+            .two[data-view=split] {
+                grid-template-columns: minmax(0, 1fr) !important;
             }
 
-            .mtabs {
-                display: flex;
+            #tSplit,
+            .gutter {
+                display: none !important;
             }
 
-            .two.pv>.card:first-child,
-            .two:not(.pv)>.card:last-child {
+            /* 手機沒有並排：並排視同編輯 */
+            .two[data-view=split]>.card:nth-child(3) {
                 display: none;
             }
 
@@ -75,6 +87,7 @@
         #src,
         #preview {
             height: 520px;
+            height: clamp(420px, calc(100dvh - 230px), 1400px);
             overflow: auto;
             overflow-wrap: anywhere;
         }
@@ -318,11 +331,12 @@
     <div class="wrap">
         <a class="back" href="../index.html">‹ 工具箱</a>
         <h1>Markdown 即時預覽</h1>
-        <p class="sub">桌機左邊寫、右邊即時看；手機用「編輯 / 預覽」切換。輸入的 HTML 一律當成文字，不會被執行。</p>
+        <p class="sub">桌機可「並排」（拖曳中間線調寬度）、只看編輯或只看預覽；手機用「編輯 / 預覽」切換。輸入的 HTML 一律當成文字，不會被執行。</p>
 
-        <div class="mtabs"><button id="tEdit" aria-pressed="true">編輯</button><button id="tPrev" aria-pressed="false">預覽</button></div>
-        <div class="two" id="two">
+        <div class="mtabs"><button id="tEdit" aria-pressed="false">編輯</button><button id="tSplit" aria-pressed="true">並排</button><button id="tPrev" aria-pressed="false">預覽</button></div>
+        <div class="two" id="two" data-view="split">
             <div class="card"><textarea id="src" spellcheck="false" aria-label="Markdown 原文"></textarea></div>
+            <div class="gutter" id="gutter" role="separator" aria-orientation="vertical" aria-label="拖曳調整編輯區與預覽的寬度（方向鍵微調、按兩下還原）" tabindex="0"></div>
             <div class="card">
                 <div class="bar"><span class="muted" id="count"></span><button class="sm" id="copy">複製 HTML</button><button class="sm" id="printBtn">列印 / 存 PDF</button></div>
                 <div id="preview" aria-live="polite"></div>
@@ -389,7 +403,7 @@
         <h3>怎麼用</h3>
         <ol>
         <li>在「編輯」區輸入 Markdown，支援標題、粗體、斜體、刪除線、行內程式碼、連結、圖片、清單、引用、表格與程式碼區塊。</li>
-        <li>電腦版左右並排即時預覽；手機請用上方的「編輯 / 預覽」切換。</li>
+        <li>上方可選「編輯」（只看原文）、「並排」（電腦版，拖曳中間的線調整寬度，方向鍵微調，按兩下還原）、「預覽」（只看成品，適合閱讀）；選擇會記住。手機請用「編輯 / 預覽」切換。</li>
         <li>預覽區上方會顯示字數，按「複製 HTML」可複製轉出的 HTML；按「列印 / 存 PDF」會開啟瀏覽器的列印視窗（目的地選「另存為 PDF」就是存 PDF），只會印預覽區，不含編輯框與工具列，程式碼區塊與表格盡量不被切斷。</li>
         </ol>
         <h3>表格工具</h3>
@@ -869,8 +883,28 @@ console.log('hello');
             ev.preventDefault(); const id = decodeURIComponent(a.getAttribute('href').slice(1)), t = [...prev.querySelectorAll('[id]')].find(x => x.id === id); if (t) t.scrollIntoView({ block: 'start' });
         });
         tblDraw();
-        const tab = (pv) => { $('#two').classList.toggle('pv', pv); $('#tEdit').setAttribute('aria-pressed', !pv); $('#tPrev').setAttribute('aria-pressed', pv); };
-        $('#tEdit').onclick = () => tab(false); $('#tPrev').onclick = () => tab(true);
+        // 版面：編輯 / 並排 / 預覽三種檢視 + 可拖曳的分隔線；偏好記在 md_view、md_split（載入時驗證）
+        const two = $('#two'), gut = $('#gutter'), lay = Util.store.get('md_layout', null);
+        let view = lay && ['edit', 'split', 'prev'].includes(lay.view) ? lay.view : 'split';
+        let split = lay && Number.isFinite(lay.split) ? Math.min(80, Math.max(20, lay.split)) : 50;
+        const applyLayout = (persist) => {
+            two.dataset.view = view; two.style.gridTemplateColumns = view === 'split' ? `minmax(0,${split}fr) 14px minmax(0,${100 - split}fr)` : '';
+            [['tEdit', 'edit'], ['tSplit', 'split'], ['tPrev', 'prev']].forEach(([id, v]) => $('#' + id).setAttribute('aria-pressed', v === view));
+            gut.setAttribute('aria-valuenow', split);
+            if (persist) Util.store.set('md_layout', { view, split });
+        };
+        $('#tEdit').onclick = () => { view = 'edit'; applyLayout(true); };
+        $('#tSplit').onclick = () => { view = 'split'; applyLayout(true); };
+        $('#tPrev').onclick = () => { view = 'prev'; applyLayout(true); };
+        gut.onpointerdown = (e) => {
+            gut.setPointerCapture(e.pointerId); gut.classList.add('drag');
+            const mv = (ev) => { const r = two.getBoundingClientRect(); split = Math.min(80, Math.max(20, Math.round((ev.clientX - r.left) / r.width * 1000) / 10)); applyLayout(false); };
+            const up = () => { gut.classList.remove('drag'); gut.removeEventListener('pointermove', mv); gut.removeEventListener('pointerup', up); gut.removeEventListener('pointercancel', up); applyLayout(true); };
+            gut.addEventListener('pointermove', mv); gut.addEventListener('pointerup', up); gut.addEventListener('pointercancel', up);
+        };
+        gut.ondblclick = () => { split = 50; applyLayout(true); };
+        gut.onkeydown = (e) => { const d = e.key === 'ArrowLeft' ? -5 : e.key === 'ArrowRight' ? 5 : 0; if (!d) return; e.preventDefault(); split = Math.min(80, Math.max(20, split + d)); applyLayout(true); };
+        applyLayout(false);
     </script>
 </body>
 

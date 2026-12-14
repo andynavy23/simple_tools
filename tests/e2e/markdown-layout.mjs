@@ -8,7 +8,7 @@ for (const [label, mobile, w, h] of [['手機 390', true, 390, 844], ['桌機 12
     if (!mobile) await page.setViewport({ width: w, height: h });
     const size = () => page.evaluate(() => ({ w: document.scrollingElement.scrollWidth, h: document.scrollingElement.scrollHeight }));
     await page.evaluate(() => { document.querySelector('#src').value = ''; document.querySelector('#src').dispatchEvent(new Event('input')); });
-    if (mobile) await page.evaluate(() => document.querySelector('#tPrev').click());
+    await page.evaluate((m) => document.querySelector(m ? '#tPrev' : '#tSplit').click(), mobile);   // 檢視偏好會記住：桌機一律從並排開始
     const empty = await size();
     await page.evaluate((t) => { const s = document.querySelector('#src'); s.value = t; s.dispatchEvent(new Event('input')); }, huge);
     const full = await size();
